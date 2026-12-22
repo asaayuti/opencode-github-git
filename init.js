@@ -4,7 +4,9 @@ const ui = require("@opencode/ui")
 const PAGE_SIZE = 30
 const SEARCH_LIMIT = 1000
 const GIT_LOG_LIMIT = 200
+const MAX_ISSUE_LABELS = 5
 const SEARCH_URL = "https://github.com/pulls/authored"
+const ISSUES_SEARCH_URL = "https://github.com/issues/created"
 const GIT_FIELD_SEP = "\x1f"
 const GIT_RECORD_SEP = "\x1e"
 const GIT_LOG_FORMAT = `%H${GIT_FIELD_SEP}%h${GIT_FIELD_SEP}%s${GIT_FIELD_SEP}%an${GIT_FIELD_SEP}%aI${GIT_FIELD_SEP}%D${GIT_RECORD_SEP}`
@@ -12,7 +14,12 @@ const GIT_ENV = { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }
 const TABS = [
   { id: "open", label: "Open" },
   { id: "closed", label: "Closed" },
+  { id: "issues", label: "Issues" },
   { id: "git", label: "Git Log" },
+]
+const ISSUE_SCOPES = [
+  { id: "open", label: "Open" },
+  { id: "closed", label: "Closed" },
 ]
 const GIT_SCOPES = [
   { id: "local", label: "Local" },
@@ -27,13 +34,24 @@ const PR_STATUS = {
   merged: { label: "Merged", color: "#a371f7" },
   closed: { label: "Closed", color: "#f85149" },
 }
+const ISSUE_STATUS = {
+  open: { label: "Open", icon: "info", color: "#3fb950" },
+  closed: { label: "Closed", icon: "circle-check", color: "#a371f7" },
+}
 const COMMIT_SCOPE_COLOR = {
   local: "#3fb950",
   remote: "#58a6ff",
 }
 const GITHUB_PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/
+const GITHUB_ISSUE_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+$/
 const GITHUB_REPO_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/
 const GITHUB_COMMIT_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/commit\/[0-9a-f]{40}$/
+const GITHUB_LABEL_COLOR = /^[0-9a-f]{6}$/i
+
+function normalizeIssueLabelColor(color) {
+  const raw = String(color || "").trim()
+  return GITHUB_LABEL_COLOR.test(raw) ? `#${raw}` : null
+}
 
 function parseGithubRepoUrl(remoteUrl) {
   const raw = String(remoteUrl || "").trim()
@@ -122,7 +140,9 @@ module.exports = plugin.defineWindow((ctx) => {
   const changed = ctx.CreateSignal()
   const search = ctx.CreateEditor("")
   let state = { status: "idle" }
+  let issueState = { status: "idle" }
   let selectedTab = "open"
+  let issueScope = "open"
   let gitScope = "local"
   let sortBy = "updatedAt"
   let visible = PAGE_SIZE
@@ -213,6 +233,43 @@ module.exports = plugin.defineWindow((ctx) => {
         visible = PAGE_SIZE
       } catch (error) {
         state = { status: "error", message: String(error.message || error).slice(0, 500) }
+      }
+      changed.Fire()
+    })
+  }
+
+  function refreshIssues() {
+    if (issueState.status === "loading") return
+    issueState = { status: "loading" }
+    changed.Fire()
+    task.spawn(async () => {
+      try {
+        const result = await Process.RunAsync({
+          program: "gh",
+          args: [
+            "search", "issues", "--author", "@me", "--archived=false",
+            "--sort", "updated", "--order", "desc", "--limit", String(SEARCH_LIMIT),
+            "--json", "number,title,url,repository,state,updatedAt,createdAt,author,labels,commentsCount",
+          ],
+          env: { GH_HOST: "github.com", GH_PROMPT_DISABLED: "1" },
+          timeout: 30,
+        })
+        if (!result.ok) {
+          throw new Error(String(result.stderr || result.error || "GitHub CLI failed.").trim())
+        }
+        const rows = JSON.parse(result.stdout)
+        if (!Array.isArray(rows)) throw new Error("Unexpected response from GitHub CLI.")
+        issueState = {
+          status: "ready",
+          tabs: {
+            open: rows.filter((issue) => issue.state === "open"),
+            closed: rows.filter((issue) => issue.state === "closed"),
+          },
+          limited: rows.length === SEARCH_LIMIT,
+        }
+        visible = PAGE_SIZE
+      } catch (error) {
+        issueState = { status: "error", message: String(error.message || error).slice(0, 500) }
       }
       changed.Fire()
     })
@@ -441,6 +498,100 @@ module.exports = plugin.defineWindow((ctx) => {
     return entries
   }
 
+  function renderIssueRows(view, rows) {
+    if (rows.length === 0) {
+      return [ui.text(`No matching ${issueScope} issues.`, { px: 10, py: 10 })]
+    }
+    const entries = rows.slice(0, visible).map((issue) => {
+      const status = ISSUE_STATUS[issue.state] || ISSUE_STATUS.open
+      const id = `${issue.repository.nameWithOwner}#${issue.number}`
+      const author = issue.author?.login || "Unknown author"
+      const comments = Number.isFinite(issue.commentsCount) ? issue.commentsCount : 0
+      const commentsLabel = `${comments} ${comments === 1 ? "comment" : "comments"}`
+      const updated = issue.updatedAt ? issue.updatedAt.slice(0, 10) : ""
+      const metaParts = [id, author, status.label, commentsLabel]
+      if (updated) metaParts.push(`Updated ${updated}`)
+      const labels = Array.isArray(issue.labels)
+        ? issue.labels.filter((label) => label && label.name)
+        : []
+      const shownLabels = labels.slice(0, MAX_ISSUE_LABELS)
+      const extraLabelCount = labels.length - shownLabels.length
+      return ui.frame({ key: `issue-${id}`, gap: 3, px: 10, py: 8, border: "border-weak", borderSides: [1, 0, 0, 0] }, [
+        ui.row({ gap: 6, align: "center" }, [
+          ui.icon(status.icon, { size: 15, color: status.color }),
+          ui.button({
+            text: issue.title,
+            label: `${issue.title}, ${id}`,
+            help: issue.title,
+            minW: 0,
+            variant: "ghost",
+            onPress: view.Handler(() => {
+              if (GITHUB_ISSUE_URL.test(issue.url)) {
+                System.OpenExternal(issue.url)
+              }
+            }),
+          }),
+        ]),
+        ui.text(metaParts.join(" · "), {
+          pl: 21, size: 12, color: "text-weak", wrap: true,
+        }),
+        ...(shownLabels.length > 0
+          ? [
+              ui.row({ gap: 4, pl: 21, align: "center", wrap: true }, [
+                ...shownLabels.map((label, index) => {
+                  const color = normalizeIssueLabelColor(label.color)
+                  return ui.frame({
+                    key: `issue-${id}-label-${index}`,
+                    px: 6,
+                    py: 1,
+                    radius: 10,
+                    border: color || "border-weak",
+                    borderWidth: 1,
+                  }, [
+                    ui.text(label.name, { size: 11, color: "text-weak", noWrap: true }),
+                  ])
+                }),
+                ...(extraLabelCount > 0
+                  ? [ui.text(`+${extraLabelCount}`, { size: 11, color: "text-weak" })]
+                  : []),
+              ]),
+            ]
+          : []),
+      ])
+    })
+    if (visible < rows.length) {
+      entries.push(ui.button({
+        key: "show-more-issues",
+        text: "Show more",
+        onPress: view.Handler(() => {
+          visible += PAGE_SIZE
+          changed.Fire()
+        }),
+      }))
+    }
+    return entries
+  }
+
+  function renderIssueToolbar(view, openCount, closedCount) {
+    const isReady = Boolean(issueState.tabs)
+    return ui.row({ w: "full", gap: 6, px: 8, py: 6, align: "center", fill: "surface-1", border: "border-weak", borderSides: [1, 0, 0, 0] }, [
+      ...ISSUE_SCOPES.map(({ id, label }) => {
+        const count = id === "open" ? openCount : closedCount
+        return ui.button({
+          key: `issue-scope-${id}`,
+          text: isReady ? `${label}  ${count}` : label,
+          size: "small",
+          pressed: issueScope === id,
+          variant: issueScope === id ? "neutral" : "ghost-muted",
+          onPress: view.Handler(() => {
+            issueScope = id
+            resetVisible()
+          }),
+        })
+      }),
+    ])
+  }
+
   function renderCommitRows(view, commits) {
     if (commits.length === 0) {
       let emptyText = "No matching commits."
@@ -571,16 +722,28 @@ module.exports = plugin.defineWindow((ctx) => {
 
   function renderPanel(view) {
     const isGitTab = selectedTab === "git"
+    const isIssuesTab = selectedTab === "issues"
     const query = search.Text().trim().toLowerCase()
     const tabs = state.tabs
+    const issueTabs = issueState.tabs
     const matching = (tab) => (tabs?.[tab] || []).filter((pr) =>
       `${pr.title} ${pr.repository.nameWithOwner}#${pr.number}`.toLowerCase().includes(query),
     )
+    const matchingIssues = (scope) => (issueTabs?.[scope] || []).filter((issue) => {
+      const labelText = Array.isArray(issue.labels)
+        ? issue.labels.map((label) => label?.name || "").join(" ")
+        : ""
+      return `${issue.title || ""} ${issue.repository?.nameWithOwner || ""}#${issue.number} ${issue.author?.login || ""} ${labelText}`
+        .toLowerCase()
+        .includes(query)
+    })
     const matchingCommits = (scope) => (gitState.commits?.[scope] || []).filter((commit) =>
       `${commit.subject} ${commit.shortHash} ${commit.hash} ${commit.author} ${commit.refs}`.toLowerCase().includes(query),
     )
     const openRows = matching("open")
     const closedRows = matching("closed")
+    const openIssueRows = matchingIssues("open")
+    const closedIssueRows = matchingIssues("closed")
     const localCommits = gitState.status === "ready" ? matchingCommits("local") : []
     const remoteCommits = gitState.status === "ready" ? matchingCommits("remote") : []
 
@@ -599,6 +762,19 @@ module.exports = plugin.defineWindow((ctx) => {
         const rows = gitScope === "local" ? localCommits : remoteCommits
         content = renderCommitRows(view, rows)
       }
+    } else if (isIssuesTab) {
+      if (issueState.status === "idle" || issueState.status === "loading") {
+        content = [ui.text("Loading issues…", { px: 10, py: 10 })]
+      } else if (issueState.status === "error") {
+        content = [
+          ui.text("Could not load your issues.", { px: 10, pt: 10 }),
+          ui.text(issueState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
+        ]
+      } else if (issueState.status === "ready") {
+        const rows = issueScope === "open" ? openIssueRows : closedIssueRows
+        rows.sort((a, b) => (b[sortBy] || "").localeCompare(a[sortBy] || ""))
+        content = renderIssueRows(view, rows)
+      }
     } else {
       if (state.status === "error") {
         content = [
@@ -613,23 +789,47 @@ module.exports = plugin.defineWindow((ctx) => {
       }
     }
 
-    const isRefreshing = isGitTab ? gitState.status === "loading" : state.status === "loading"
-    const headerGithubUrl = isGitTab && gitState.githubRepoUrl ? gitState.githubRepoUrl : SEARCH_URL
+    const isRefreshing = isGitTab
+      ? gitState.status === "loading"
+      : isIssuesTab
+        ? issueState.status === "loading"
+        : state.status === "loading"
+    const headerTitle = isGitTab ? "Git log" : isIssuesTab ? "Authored issues" : "Authored by me"
+    const headerGithubUrl = isGitTab && gitState.githubRepoUrl
+      ? gitState.githubRepoUrl
+      : isIssuesTab
+        ? ISSUES_SEARCH_URL
+        : SEARCH_URL
     const headerGithubLabel = isGitTab && gitState.githubRepoUrl
       ? "View repository on GitHub"
-      : "View authored PRs on GitHub"
+      : isIssuesTab
+        ? "View authored issues on GitHub"
+        : "View authored PRs on GitHub"
     const showLimitNote = isGitTab
       ? gitState.status === "ready" && gitState.limited?.[gitScope]
-      : Boolean(state.limited)
+      : isIssuesTab
+        ? Boolean(issueState.limited)
+        : Boolean(state.limited)
+    const searchLabel = isGitTab
+      ? "Filter commits"
+      : isIssuesTab
+        ? "Filter issues"
+        : "Filter pull requests"
+    const searchPlaceholder = isGitTab
+      ? "Filter by message, hash, author, or ref"
+      : isIssuesTab
+        ? "Filter by title, repository, #number, author, or label"
+        : "Filter by title, repository, or #number"
 
     return ui.col({ w: "full", h: "full", gap: 8, px: 12, py: 12 }, [
       ui.row({ gap: 6, align: "center" }, [
-        ui.text(isGitTab ? "Git log" : "Authored by me", { size: 20, weight: "semibold", grow: 1 }),
+        ui.text(headerTitle, { size: 20, weight: "semibold", grow: 1 }),
         ui.button({
           text: "Refresh",
           disabled: isRefreshing,
           onPress: view.Handler(() => {
             if (isGitTab) refreshGit(activeDir)
+            else if (isIssuesTab) refreshIssues()
             else refresh()
           }),
         }),
@@ -638,7 +838,11 @@ module.exports = plugin.defineWindow((ctx) => {
           label: headerGithubLabel,
           variant: "ghost",
           onPress: view.Handler(() => {
-            if (headerGithubUrl === SEARCH_URL || GITHUB_REPO_URL.test(headerGithubUrl)) {
+            if (
+              headerGithubUrl === SEARCH_URL ||
+              headerGithubUrl === ISSUES_SEARCH_URL ||
+              GITHUB_REPO_URL.test(headerGithubUrl)
+            ) {
               System.OpenExternal(headerGithubUrl)
             }
           }),
@@ -648,21 +852,21 @@ module.exports = plugin.defineWindow((ctx) => {
         key: "search",
         editor: search,
         w: "full",
-        label: isGitTab ? "Filter commits" : "Filter pull requests",
-        placeholder: isGitTab
-          ? "Filter by message, hash, author, or ref"
-          : "Filter by title, repository, or #number",
+        label: searchLabel,
+        placeholder: searchPlaceholder,
         icon: "magnifying-glass",
         clearable: query !== "",
       }),
       ui.frame({ w: "full", grow: 1, minH: 0, border: "border-weak", borderWidth: 1 }, [
-        ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1" }, [
+        ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1", wrap: true }, [
           ...TABS.map(({ id, label }) => {
             const count = id === "open"
               ? (tabs ? openRows.length : null)
               : id === "closed"
                 ? (tabs ? closedRows.length : null)
-                : (gitState.status === "ready" ? (gitScope === "local" ? localCommits.length : remoteCommits.length) : null)
+                : id === "issues"
+                  ? (issueTabs ? openIssueRows.length + closedIssueRows.length : null)
+                  : (gitState.status === "ready" ? (gitScope === "local" ? localCommits.length : remoteCommits.length) : null)
             return ui.button({
               key: id,
               text: count !== null ? `${label}  ${count}` : label,
@@ -677,6 +881,11 @@ module.exports = plugin.defineWindow((ctx) => {
                     refreshGit(dir)
                     return
                   }
+                } else if (id === "issues") {
+                  if (issueState.status === "idle") {
+                    refreshIssues()
+                    return
+                  }
                 } else if (state.status === "idle") {
                   refresh()
                   return
@@ -689,7 +898,7 @@ module.exports = plugin.defineWindow((ctx) => {
           ...(!isGitTab
             ? [
                 ui.select({
-                  label: "Sort pull requests",
+                  label: isIssuesTab ? "Sort issues" : "Sort pull requests",
                   value: sortBy,
                   options: SORT_OPTIONS,
                   onChange: view.Handler(({ value }) => {
@@ -701,9 +910,10 @@ module.exports = plugin.defineWindow((ctx) => {
               ]
             : []),
         ]),
+        ...(isIssuesTab ? [renderIssueToolbar(view, openIssueRows.length, closedIssueRows.length)] : []),
         ...(isGitTab ? [renderGitToolbar(view, localCommits.length, remoteCommits.length)] : []),
         ui.col({
-          key: isGitTab ? `git-${gitScope}-${gitState.directory}` : selectedTab,
+          key: isGitTab ? `git-${gitScope}-${gitState.directory}` : isIssuesTab ? `issues-${issueScope}` : selectedTab,
           w: "full",
           grow: 1,
           minH: 0,
@@ -715,7 +925,9 @@ module.exports = plugin.defineWindow((ctx) => {
             ui.text(
               isGitTab
                 ? `Showing up to ${GIT_LOG_LIMIT} recent commits.`
-                : "Showing up to 1,000 recent PRs from GitHub search.",
+                : isIssuesTab
+                  ? "Showing up to 1,000 recent issues from GitHub search."
+                  : "Showing up to 1,000 recent PRs from GitHub search.",
               { color: "text-weak" },
             ),
           ]
@@ -726,12 +938,14 @@ module.exports = plugin.defineWindow((ctx) => {
   ctx.AddPanel({
     id: "main",
     title: "Pull Requests",
-    description: "Your open, merged, and closed GitHub PRs and local/remote git log",
+    description: "Your authored GitHub PRs and issues, plus local/remote git log",
     icon: "github",
     onFocus: (props) => {
       syncDirectory(props?.directory)
       if (selectedTab === "git") {
         if (gitState.status === "idle") refreshGit(activeDir)
+      } else if (selectedTab === "issues") {
+        if (issueState.status === "idle") refreshIssues()
       } else if (state.status === "idle") {
         refresh()
       }
@@ -740,6 +954,8 @@ module.exports = plugin.defineWindow((ctx) => {
       syncDirectory(props?.directory)
       if (selectedTab === "git") {
         if (gitState.status === "idle") task.spawn(() => refreshGit(activeDir))
+      } else if (selectedTab === "issues") {
+        if (issueState.status === "idle") task.spawn(refreshIssues)
       } else if (state.status === "idle") {
         task.spawn(refresh)
       }

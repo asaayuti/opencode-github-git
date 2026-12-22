@@ -3,5 +3,5 @@ name = "Authored Pull Requests"
 version = "1.0.0"
 contract = "1.21"
 entry = "init.js"
-description = "List your open, merged, and closed GitHub pull requests and inspect local/remote git logs."
+description = "List your authored GitHub pull requests and issues, and inspect local/remote git logs."
 capabilities = ["process"]
