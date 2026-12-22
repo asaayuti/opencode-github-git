@@ -1,6 +1,6 @@
 # GitHub & Git (`opencode-github-git`)
 
-Plugin **OpenCode Desktop** untuk melihat riwayat commit Git (lokal & remote), memeriksa status perubahan workspace lengkap dengan pratinjau diff inline, serta menelusuri Pull Requests dan Issues GitHub buatan Anda dalam satu panel.
+Plugin **OpenCode Desktop** untuk melihat riwayat commit Git (lokal & remote), memeriksa status perubahan workspace lengkap dengan pratinjau diff inline, serta menelusuri Issues, Pull Requests, dan GitHub Actions dalam satu panel.
 
 ## Fitur
 
@@ -76,7 +76,9 @@ node scripts/build.mjs --check
 Jika ingin memverifikasi sintaks seluruh file sumber dan hasil bundle:
 
 ```bash
-node --check src/*.js init.js
+for file in src/*.js init.js; do
+  node --check "$file"
+done
 ```
 
 > **Catatan:** Jangan mengedit `init.js` secara langsung karena akan tertimpa setiap kali `node scripts/build.mjs` dijalankan.
@@ -101,7 +103,7 @@ node --check src/*.js init.js
 
    *(Ganti `/path/to/opencode-github-git` dengan lokasi hasil clone di mesin Anda.)*
 
-3. Reload plugin atau restart **OpenCode Desktop**.
+3. Reload plugin (atau jalankan `/reload`) di **OpenCode Desktop**.
 4. Buka panel melalui launcher panel **GitHub & Git** atau lewat command **`Open GitHub & Git`**.
 
 ### Memperbarui Plugin
@@ -111,10 +113,15 @@ cd /path/to/opencode-github-git
 git pull
 ```
 
-File `init.js` hasil build ikut disertakan di repository, jadi Anda tidak perlu menjalankan build ulang kecuali memodifikasi kode di `src/`. Setelah menarik perubahan, reload plugin atau restart **OpenCode Desktop**.
+File `init.js` hasil build ikut disertakan di repository, jadi Anda tidak perlu menjalankan build ulang kecuali memodifikasi kode di `src/`. Setelah menarik perubahan, reload plugin (atau jalankan `/reload`) di **OpenCode Desktop**.
 
 ## Batasan
 
 - Fitur **Status** bersifat *read-only* (tidak mendukung *stage*, *unstage*, *discard*, *commit*, atau *push*).
+- Fitur **Actions** bersifat *read-only* (tidak mendukung *rerun*, *cancel*, atau log detail inline) dan dibatasi hingga 50 workflow run terbaru.
 - Jika workspace yang dibuka adalah subdirektori di dalam repo atau *worktree* yang folder `.git`-nya berada di luar root workspace, watcher `.git` mungkin dilewati dengan aman dan tombol **`Refresh`** manual tetap berfungsi.
 - Hasil **PR** dan **Issues** dibatasi hingga 1.000 item terbaru dari pencarian GitHub CLI, sedangkan **Git Log** dibatasi hingga 200 commit terbaru.
+
+## Lisensi
+
+Proyek ini dirilis di bawah lisensi [MIT](LICENSE).

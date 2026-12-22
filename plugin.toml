@@ -5,3 +5,6 @@ contract = "1.21"
 entry = "init.js"
 description = "List your authored GitHub pull requests and issues, inspect GitHub Actions workflow runs, git status, and local/remote git logs."
 capabilities = ["process"]
+authors = ["Ahmad Sayuti"]
+homepage = "https://github.com/asaayuti/opencode-github-git"
+license = "MIT"
