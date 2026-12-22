@@ -153,6 +153,15 @@ opencode plugin remove github:asaayuti/opencode-github-git
 
 File `init.js` hasil build ikut disertakan di repository, jadi Anda tidak perlu menjalankan build ulang kecuali memodifikasi kode di `src/`.
 
+## Izin & Privasi
+
+Plugin ini mendeklarasikan `capabilities = ["process", "server-write"]` di `plugin.toml`:
+
+- **`process`**: Menjalankan perintah lokal `git` dan GitHub CLI (`gh`) secara langsung (tanpa evaluasi shell dan tanpa mengunduh binary tambahan).
+- **`server-write`**: Hanya digunakan saat Anda menekan **`Commit`**, **`Push`**, atau **`Release`** di tab **Status** untuk mengirim prompt lewat `POST /api/session/{sessionID}/prompt` ke sesi OpenCode yang sedang aktif.
+- **Tanpa server pihak ketiga**: Tidak ada telemetri, analitik, maupun panggilan HTTP eksternal — seluruh data GitHub diambil melalui `gh` CLI yang sudah terautentikasi di mesin Anda.
+- **Validasi tautan eksternal**: Seluruh tautan yang dibuka melalui `System.OpenExternal` diverifikasi dengan pola URL `https://github.com/...` sebelum dibuka.
+
 ## Batasan
 
 - **Discard** di **Status** hanya berlaku untuk perubahan *unstaged* dan file *untracked* (file *staged* harus di-unstage dulu dan konflik tidak dibuang otomatis).

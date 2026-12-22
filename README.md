@@ -153,6 +153,15 @@ opencode plugin remove github:asaayuti/opencode-github-git
 
 The pre-built `init.js` is committed to the repository, so you do not need to rebuild unless you modify files in `src/`.
 
+## Permissions & Privacy
+
+This plugin declares `capabilities = ["process", "server-write"]` in `plugin.toml`:
+
+- **`process`**: Runs local `git` and GitHub CLI (`gh`) commands (no shell evaluation, no custom binary downloads).
+- **`server-write`**: Used only when you click **`Commit`**, **`Push`**, or **`Release`** in **Status**, to send a prompt via `POST /api/session/{sessionID}/prompt` to your active OpenCode session.
+- **No third-party servers**: There is no telemetry, no analytics, and no external HTTP calls — GitHub data comes solely through your authenticated `gh` CLI.
+- **Validated external links**: Links opened via `System.OpenExternal` are checked against `https://github.com/...` URL patterns before opening.
+
 ## Limitations
 
 - **Discard** in **Status** applies only to unstaged and untracked entries (staged changes must be unstaged first, and conflicts are never discarded automatically).
