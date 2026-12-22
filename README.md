@@ -2,7 +2,15 @@
 
 **English** | [Bahasa Indonesia](README.id.md)
 
+[![Release](https://img.shields.io/github/v/release/asaayuti/opencode-github-git)](https://github.com/asaayuti/opencode-github-git/releases/latest)
+[![CI](https://github.com/asaayuti/opencode-github-git/actions/workflows/ci.yml/badge.svg)](https://github.com/asaayuti/opencode-github-git/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/asaayuti/opencode-github-git)](LICENSE)
+
 An **OpenCode Desktop** plugin for viewing local and remote Git commit logs, inspecting workspace status with inline diff previews, and browsing Issues, Pull Requests, and GitHub Actions in a single panel.
+
+```bash
+opencode plugin add github:asaayuti/opencode-github-git
+```
 
 ## Features
 
