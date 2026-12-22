@@ -14,10 +14,10 @@ const GIT_RECORD_SEP = "\x1e"
 const GIT_LOG_FORMAT = `%H${GIT_FIELD_SEP}%h${GIT_FIELD_SEP}%s${GIT_FIELD_SEP}%an${GIT_FIELD_SEP}%aI${GIT_FIELD_SEP}%D${GIT_RECORD_SEP}`
 const GIT_ENV = { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }
 const SECTIONS = [
-  { id: "prs", label: "PR" },
-  { id: "issues", label: "Issues" },
-  { id: "status", label: "Status" },
   { id: "git", label: "Git Log" },
+  { id: "status", label: "Status" },
+  { id: "issues", label: "Issues" },
+  { id: "prs", label: "PR" },
 ]
 const STATE_TABS = [
   { id: "open", label: "Open" },
