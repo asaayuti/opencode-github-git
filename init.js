@@ -11,13 +11,12 @@ const GIT_FIELD_SEP = "\x1f"
 const GIT_RECORD_SEP = "\x1e"
 const GIT_LOG_FORMAT = `%H${GIT_FIELD_SEP}%h${GIT_FIELD_SEP}%s${GIT_FIELD_SEP}%an${GIT_FIELD_SEP}%aI${GIT_FIELD_SEP}%D${GIT_RECORD_SEP}`
 const GIT_ENV = { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }
-const TABS = [
-  { id: "open", label: "Open" },
-  { id: "closed", label: "Closed" },
+const SECTIONS = [
+  { id: "prs", label: "PR" },
   { id: "issues", label: "Issues" },
   { id: "git", label: "Git Log" },
 ]
-const ISSUE_SCOPES = [
+const STATE_TABS = [
   { id: "open", label: "Open" },
   { id: "closed", label: "Closed" },
 ]
@@ -141,6 +140,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const search = ctx.CreateEditor("")
   let state = { status: "idle" }
   let issueState = { status: "idle" }
+  let activeSection = "prs"
   let selectedTab = "open"
   let issueScope = "open"
   let gitScope = "local"
@@ -174,7 +174,7 @@ module.exports = plugin.defineWindow((ctx) => {
     activeDir = nextDir
     gitReqId += 1
     gitState = createEmptyGitState(nextDir)
-    if (selectedTab === "git") {
+    if (activeSection === "git") {
       visible = PAGE_SIZE
       task.spawn(() => refreshGit(nextDir))
     }
@@ -572,26 +572,6 @@ module.exports = plugin.defineWindow((ctx) => {
     return entries
   }
 
-  function renderIssueToolbar(view, openCount, closedCount) {
-    const isReady = Boolean(issueState.tabs)
-    return ui.row({ w: "full", gap: 6, px: 8, py: 6, align: "center", fill: "surface-1", border: "border-weak", borderSides: [1, 0, 0, 0] }, [
-      ...ISSUE_SCOPES.map(({ id, label }) => {
-        const count = id === "open" ? openCount : closedCount
-        return ui.button({
-          key: `issue-scope-${id}`,
-          text: isReady ? `${label}  ${count}` : label,
-          size: "small",
-          pressed: issueScope === id,
-          variant: issueScope === id ? "neutral" : "ghost-muted",
-          onPress: view.Handler(() => {
-            issueScope = id
-            resetVisible()
-          }),
-        })
-      }),
-    ])
-  }
-
   function renderCommitRows(view, commits) {
     if (commits.length === 0) {
       let emptyText = "No matching commits."
@@ -657,72 +637,45 @@ module.exports = plugin.defineWindow((ctx) => {
     return entries
   }
 
-  function renderGitToolbar(view, localCount, remoteCount) {
+  function renderGitMeta() {
     const isReady = gitState.status === "ready"
+    if (!isReady && !gitState.fetchError) return []
     const branchLabel = gitState.branch || "HEAD (detached)"
     const syncText = isReady ? formatSyncSummary(gitState) : ""
     const remoteLabel = isReady
       ? (gitState.remoteRef || (gitState.remoteUsingAllRefs ? `${gitState.remoteName}/*` : gitState.remoteName || "none"))
       : ""
-    return ui.col({ w: "full", gap: 4, px: 8, py: 6, fill: "surface-1", border: "border-weak", borderSides: [1, 0, 0, 0] }, [
-      ui.row({ gap: 6, align: "center", wrap: true }, [
-        ...GIT_SCOPES.map(({ id, label }) => {
-          const count = id === "local" ? localCount : remoteCount
-          return ui.button({
-            key: `git-scope-${id}`,
-            text: isReady ? `${label}  ${count}` : label,
-            size: "small",
-            pressed: gitScope === id,
-            variant: gitScope === id ? "neutral" : "ghost-muted",
-            onPress: view.Handler(() => {
-              gitScope = id
-              resetVisible()
-            }),
-          })
-        }),
-        ui.spacer({ grow: 1 }),
-        ui.button({
-          key: "git-fetch",
-          text: gitState.fetching ? "Fetching…" : "Fetch",
-          icon: "download",
-          size: "small",
-          variant: "ghost",
-          loading: gitState.fetching,
-          disabled: !isReady || !gitState.remoteName || gitState.fetching,
-          help: gitState.remoteName
-            ? `Fetch ${gitState.remoteName} (--prune)`
-            : "No Git remote configured",
-          onPress: view.Handler(fetchRemote),
-        }),
+    return [
+      ui.col({ w: "full", gap: 4, px: 10, py: 5, fill: "surface-1", border: "border-weak", borderSides: [1, 0, 0, 0] }, [
+        ...(isReady
+          ? [
+              ui.row({ gap: 6, align: "center", wrap: true }, [
+                ui.text(shortDirName(gitState.repoRoot), { size: 11, weight: "medium", color: "text-weak" }),
+                ui.text("·", { size: 11, color: "text-weak" }),
+                ui.text(branchLabel, { size: 11, mono: true, color: "text-weak" }),
+                ...(remoteLabel ? [
+                  ui.text("⇄", { size: 11, color: "text-weak" }),
+                  ui.text(remoteLabel, { size: 11, mono: true, color: "text-weak" }),
+                ] : []),
+                ...(syncText ? [
+                  ui.text(`· ${syncText}`, { size: 11, tabular: true, color: "text-weak" }),
+                ] : []),
+                ...(!gitState.hasUpstream && gitState.remoteRef ? [
+                  ui.text("(no upstream)", { size: 11, color: "text-weak" }),
+                ] : []),
+              ]),
+            ]
+          : []),
+        ...(gitState.fetchError
+          ? [ui.text(`Fetch failed: ${gitState.fetchError}`, { size: 11, color: "#f85149", wrap: true })]
+          : []),
       ]),
-      ...(isReady
-        ? [
-            ui.row({ gap: 6, align: "center", wrap: true }, [
-              ui.text(shortDirName(gitState.repoRoot), { size: 11, weight: "medium", color: "text-weak" }),
-              ui.text("·", { size: 11, color: "text-weak" }),
-              ui.text(branchLabel, { size: 11, mono: true, color: "text-weak" }),
-              ...(remoteLabel ? [
-                ui.text("⇄", { size: 11, color: "text-weak" }),
-                ui.text(remoteLabel, { size: 11, mono: true, color: "text-weak" }),
-              ] : []),
-              ...(syncText ? [
-                ui.text(`· ${syncText}`, { size: 11, tabular: true, color: "text-weak" }),
-              ] : []),
-              ...(!gitState.hasUpstream && gitState.remoteRef ? [
-                ui.text("(no upstream)", { size: 11, color: "text-weak" }),
-              ] : []),
-            ]),
-          ]
-        : []),
-      ...(gitState.fetchError
-        ? [ui.text(`Fetch failed: ${gitState.fetchError}`, { size: 11, color: "#f85149", wrap: true })]
-        : []),
-    ])
+    ]
   }
 
   function renderPanel(view) {
-    const isGitTab = selectedTab === "git"
-    const isIssuesTab = selectedTab === "issues"
+    const isGitTab = activeSection === "git"
+    const isIssuesTab = activeSection === "issues"
     const query = search.Text().trim().toLowerCase()
     const tabs = state.tabs
     const issueTabs = issueState.tabs
@@ -821,6 +774,68 @@ module.exports = plugin.defineWindow((ctx) => {
         ? "Filter by title, repository, #number, author, or label"
         : "Filter by title, repository, or #number"
 
+    const subTabRow = isGitTab
+      ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1" }, [
+          ...GIT_SCOPES.map(({ id, label }) => {
+            const count = id === "local" ? localCommits.length : remoteCommits.length
+            return ui.button({
+              key: `git-scope-${id}`,
+              text: gitState.status === "ready" ? `${label}  ${count}` : label,
+              pressed: gitScope === id,
+              variant: gitScope === id ? "neutral" : "ghost-muted",
+              onPress: view.Handler(() => {
+                gitScope = id
+                resetVisible()
+              }),
+            })
+          }),
+          ui.spacer({ grow: 1 }),
+          ui.button({
+            key: "git-fetch",
+            text: gitState.fetching ? "Fetching…" : "Fetch",
+            icon: "download",
+            size: "small",
+            variant: "ghost",
+            loading: gitState.fetching,
+            disabled: gitState.status !== "ready" || !gitState.remoteName || gitState.fetching,
+            help: gitState.remoteName
+              ? `Fetch ${gitState.remoteName} (--prune)`
+              : "No Git remote configured",
+            onPress: view.Handler(fetchRemote),
+          }),
+        ])
+      : ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1" }, [
+          ...STATE_TABS.map(({ id, label }) => {
+            const isLoaded = isIssuesTab ? Boolean(issueTabs) : Boolean(tabs)
+            const count = isIssuesTab
+              ? (id === "open" ? openIssueRows.length : closedIssueRows.length)
+              : (id === "open" ? openRows.length : closedRows.length)
+            const current = isIssuesTab ? issueScope : selectedTab
+            return ui.button({
+              key: `${activeSection}-${id}`,
+              text: isLoaded ? `${label}  ${count}` : label,
+              pressed: current === id,
+              variant: current === id ? "neutral" : "ghost-muted",
+              onPress: view.Handler(() => {
+                if (isIssuesTab) issueScope = id
+                else selectedTab = id
+                resetVisible()
+              }),
+            })
+          }),
+          ui.spacer({ grow: 1 }),
+          ui.select({
+            label: isIssuesTab ? "Sort issues" : "Sort pull requests",
+            value: sortBy,
+            options: SORT_OPTIONS,
+            onChange: view.Handler(({ value }) => {
+              if (!SORT_OPTIONS.some((option) => option.value === value)) return
+              sortBy = value
+              resetVisible()
+            }),
+          }),
+        ])
+
     return ui.col({ w: "full", h: "full", gap: 8, px: 12, py: 12 }, [
       ui.row({ gap: 6, align: "center" }, [
         ui.text(headerTitle, { size: 20, weight: "semibold", grow: 1 }),
@@ -848,6 +863,51 @@ module.exports = plugin.defineWindow((ctx) => {
           }),
         }),
       ]),
+      ui.row({
+        w: "full",
+        gap: 4,
+        px: 4,
+        py: 4,
+        align: "center",
+        fill: "surface-1",
+        border: "border-weak",
+        borderWidth: 1,
+        radius: 8,
+      }, SECTIONS.map(({ id, label }) => {
+        const count = id === "prs"
+          ? (tabs ? openRows.length + closedRows.length : null)
+          : id === "issues"
+            ? (issueTabs ? openIssueRows.length + closedIssueRows.length : null)
+            : (gitState.status === "ready" ? (gitScope === "local" ? localCommits.length : remoteCommits.length) : null)
+        return ui.button({
+          key: `section-${id}`,
+          text: count !== null ? `${label}  ${count}` : label,
+          size: "small",
+          grow: 1,
+          pressed: activeSection === id,
+          variant: activeSection === id ? "neutral" : "ghost-muted",
+          onPress: view.Handler(() => {
+            activeSection = id
+            visible = PAGE_SIZE
+            if (id === "git") {
+              const dir = resolveDirectory()
+              if (dir !== activeDir || gitState.status === "idle") {
+                refreshGit(dir)
+                return
+              }
+            } else if (id === "issues") {
+              if (issueState.status === "idle") {
+                refreshIssues()
+                return
+              }
+            } else if (state.status === "idle") {
+              refresh()
+              return
+            }
+            changed.Fire()
+          }),
+        })
+      })),
       ui.field({
         key: "search",
         editor: search,
@@ -858,60 +918,8 @@ module.exports = plugin.defineWindow((ctx) => {
         clearable: query !== "",
       }),
       ui.frame({ w: "full", grow: 1, minH: 0, border: "border-weak", borderWidth: 1 }, [
-        ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1", wrap: true }, [
-          ...TABS.map(({ id, label }) => {
-            const count = id === "open"
-              ? (tabs ? openRows.length : null)
-              : id === "closed"
-                ? (tabs ? closedRows.length : null)
-                : id === "issues"
-                  ? (issueTabs ? openIssueRows.length + closedIssueRows.length : null)
-                  : (gitState.status === "ready" ? (gitScope === "local" ? localCommits.length : remoteCommits.length) : null)
-            return ui.button({
-              key: id,
-              text: count !== null ? `${label}  ${count}` : label,
-              pressed: selectedTab === id,
-              variant: selectedTab === id ? "neutral" : "ghost-muted",
-              onPress: view.Handler(() => {
-                selectedTab = id
-                visible = PAGE_SIZE
-                if (id === "git") {
-                  const dir = resolveDirectory()
-                  if (dir !== activeDir || gitState.status === "idle") {
-                    refreshGit(dir)
-                    return
-                  }
-                } else if (id === "issues") {
-                  if (issueState.status === "idle") {
-                    refreshIssues()
-                    return
-                  }
-                } else if (state.status === "idle") {
-                  refresh()
-                  return
-                }
-                changed.Fire()
-              }),
-            })
-          }),
-          ui.spacer({ grow: 1 }),
-          ...(!isGitTab
-            ? [
-                ui.select({
-                  label: isIssuesTab ? "Sort issues" : "Sort pull requests",
-                  value: sortBy,
-                  options: SORT_OPTIONS,
-                  onChange: view.Handler(({ value }) => {
-                    if (!SORT_OPTIONS.some((option) => option.value === value)) return
-                    sortBy = value
-                    resetVisible()
-                  }),
-                }),
-              ]
-            : []),
-        ]),
-        ...(isIssuesTab ? [renderIssueToolbar(view, openIssueRows.length, closedIssueRows.length)] : []),
-        ...(isGitTab ? [renderGitToolbar(view, localCommits.length, remoteCommits.length)] : []),
+        subTabRow,
+        ...(isGitTab ? renderGitMeta() : []),
         ui.col({
           key: isGitTab ? `git-${gitScope}-${gitState.directory}` : isIssuesTab ? `issues-${issueScope}` : selectedTab,
           w: "full",
@@ -942,9 +950,9 @@ module.exports = plugin.defineWindow((ctx) => {
     icon: "github",
     onFocus: (props) => {
       syncDirectory(props?.directory)
-      if (selectedTab === "git") {
+      if (activeSection === "git") {
         if (gitState.status === "idle") refreshGit(activeDir)
-      } else if (selectedTab === "issues") {
+      } else if (activeSection === "issues") {
         if (issueState.status === "idle") refreshIssues()
       } else if (state.status === "idle") {
         refresh()
@@ -952,9 +960,9 @@ module.exports = plugin.defineWindow((ctx) => {
     },
     render: (view, props) => {
       syncDirectory(props?.directory)
-      if (selectedTab === "git") {
+      if (activeSection === "git") {
         if (gitState.status === "idle") task.spawn(() => refreshGit(activeDir))
-      } else if (selectedTab === "issues") {
+      } else if (activeSection === "issues") {
         if (issueState.status === "idle") task.spawn(refreshIssues)
       } else if (state.status === "idle") {
         task.spawn(refresh)
