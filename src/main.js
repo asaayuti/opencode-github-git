@@ -114,6 +114,7 @@ module.exports = plugin.defineWindow((ctx) => {
     services,
     resolveDirectory,
     resetVisible,
+    onSectionChange: watcher.syncStatusPolling,
   })
 
   function syncDirectory(hint) {
@@ -151,6 +152,7 @@ module.exports = plugin.defineWindow((ctx) => {
       store.visible = PAGE_SIZE
       task.spawn(() => services.refreshReleases(nextDir))
     }
+    watcher.syncStatusPolling()
     return true
   }
 
@@ -223,6 +225,10 @@ module.exports = plugin.defineWindow((ctx) => {
     onFocus: (props) => {
       syncDirectory(props?.directory)
       ensureActiveSectionLoaded(false)
+      if (store.activeSection === "status" && store.activeDir && store.statusState.status === "ready") {
+        services.refreshStatus(store.activeDir, { silent: true })
+      }
+      watcher.syncStatusPolling()
     },
     render: (view, props) => {
       syncDirectory(props?.directory)

@@ -1,4 +1,4 @@
-const { WATCH_DEBOUNCE_MS, GIT_WATCH_PATHS } = require("./constants")
+const { WATCH_DEBOUNCE_MS, STATUS_AUTO_REFRESH_MS, GIT_WATCH_PATHS } = require("./constants")
 const { classifyChangedPath } = require("./parsers")
 
 function createGitWatcher({ Workspace, App, store, services }) {
@@ -7,6 +7,7 @@ function createGitWatcher({ Workspace, App, store, services }) {
   let watchConns = []
   let watchedDir = ""
   let watchDebounceTimer = null
+  let statusPollTimer = null
   let pendingStatusRefresh = false
   let pendingGitRefresh = false
   let pendingBranchesRefresh = false
@@ -16,6 +17,33 @@ function createGitWatcher({ Workspace, App, store, services }) {
       clearTimeout(watchDebounceTimer)
       watchDebounceTimer = null
     }
+  }
+
+  function stopStatusPolling() {
+    if (statusPollTimer !== null) {
+      clearInterval(statusPollTimer)
+      statusPollTimer = null
+    }
+  }
+
+  function syncStatusPolling() {
+    const shouldPoll =
+      windowVisible &&
+      store.activeSection === "status" &&
+      Boolean(store.activeDir)
+    if (!shouldPoll) {
+      stopStatusPolling()
+      return
+    }
+    if (statusPollTimer !== null) return
+    statusPollTimer = setInterval(() => {
+      if (!windowVisible || store.activeSection !== "status" || !store.activeDir) {
+        stopStatusPolling()
+        return
+      }
+      if (store.gitAction?.busy || store.statusState.status !== "ready") return
+      services.refreshStatus(store.activeDir, { silent: true })
+    }, STATUS_AUTO_REFRESH_MS)
   }
 
   function resetPending() {
@@ -114,13 +142,19 @@ function createGitWatcher({ Workspace, App, store, services }) {
     windowVisible = nextVisible
     if (!windowVisible) {
       clearDebounce()
+      stopStatusPolling()
       return
     }
+    if (store.activeSection === "status" && store.activeDir && store.statusState.status === "ready") {
+      pendingStatusRefresh = true
+    }
     flushPending()
+    syncStatusPolling()
   })
 
   function dispose() {
     clearDebounce()
+    stopStatusPolling()
     closeWatchers()
     fileChangedConn?.Disconnect?.()
     visibilityConn?.Disconnect?.()
@@ -129,6 +163,7 @@ function createGitWatcher({ Workspace, App, store, services }) {
   return {
     setup,
     resetPending,
+    syncStatusPolling,
     dispose,
   }
 }

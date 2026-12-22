@@ -53,12 +53,13 @@ The **GitHub & Git** panel provides seven sections in the top switcher in the or
   - Displays a quick link to the active workspace's GitHub repository (`owner/repo`) on the left and the active project's version on the right (detected from `package.json`, `plugin.toml`, `Cargo.toml`, `pyproject.toml`, or fallback to the latest Git tag) across all tabs.
 - **About page**
   - The plugin version (`vX.Y.Z`), license, requirements, and repository/release/issue links live in **Settings → About → GitHub & Git**.
-- **Event-driven auto-refresh (no polling)**
+- **Auto-refresh**
   - Watches `.git`, `.git/logs`, `.git/refs/heads`, `.git/refs/remotes`, and `Workspace.FileChanged` with a 300 ms debounce.
   - Commit and ref changes silently refresh **`Git Log`**, **`Status`**, and **`Branches`** (for sections that have already been loaded).
-  - Workspace file edits and `.git/index` changes silently refresh **`Status`** only (including any currently expanded diff).
+  - Workspace file edits and `.git/index` changes silently refresh **`Status`** only (including any currently expanded diff), queuing follow-up changes that arrive while a refresh is already in flight.
+  - Also refreshes **`Status`** silently on panel focus and every 3 seconds as a lightweight fallback while the **`Status`** tab is active and the window is visible (skipping UI updates when nothing changed).
   - Ignores noise files (`*.lock`, `objects/`, `COMMIT_EDITMSG`).
-  - Queues refreshes while the window is hidden (`App.VisibilityChanged`) and flushes them as soon as it becomes visible again.
+  - Queues refreshes and pauses fallback checks while the window is hidden (`App.VisibilityChanged`), flushing immediately when it becomes visible again.
   - **`PR`**, **`Issues`**, **`Actions`**, and **`Releases`** remain manually refreshed via the **`Refresh`** button.
 
 ## Prerequisites

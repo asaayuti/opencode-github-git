@@ -181,6 +181,36 @@ function findStatusEntryByKey(status, key) {
   return null
 }
 
+function getStatusSignature(status) {
+  if (!status || status.status !== "ready") return ""
+  const ab = status.aheadBehind ? `${status.aheadBehind.ahead}:${status.aheadBehind.behind}` : ""
+  const groups = STATUS_GROUPS.map(({ id }) =>
+    (status.groups?.[id] || []).map((e) => `${e.key}|${e.code}|${e.origPath || ""}|${e.path}`).join("\n"),
+  ).join("\x1e")
+  return [
+    status.repoRoot || "",
+    status.remoteName || "",
+    status.githubRepoUrl || "",
+    status.branch || "",
+    status.detached ? "1" : "0",
+    status.initial ? "1" : "0",
+    status.upstream || "",
+    ab,
+    groups,
+  ].join("\x1f")
+}
+
+function getDiffSignature(diff) {
+  if (!diff || diff.status !== "ready") return ""
+  return [
+    diff.key || "",
+    diff.binary ? "1" : "0",
+    diff.truncated ? "1" : "0",
+    diff.note || "",
+    Array.isArray(diff.lines) ? diff.lines.join("\n") : "",
+  ].join("\x1f")
+}
+
 module.exports = {
   normalizeIssueLabelColor,
   parseGithubRepoUrl,
@@ -202,4 +232,6 @@ module.exports = {
   getActionRunMeta,
   getStatusCodeMeta,
   findStatusEntryByKey,
+  getStatusSignature,
+  getDiffSignature,
 }

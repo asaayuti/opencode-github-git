@@ -22,6 +22,8 @@ const {
   createEmptyBranchesState,
   isValidBranchName,
   findStatusEntryByKey,
+  getStatusSignature,
+  getDiffSignature,
 } = require("./utils")
 const {
   parseAheadBehind,
@@ -47,6 +49,7 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
   let prInFlight = false
   let issuesInFlight = false
   let statusInFlight = false
+  let statusPendingSilent = false
   let gitInFlight = false
   let repoInFlight = false
   let actionsInFlight = false
@@ -73,6 +76,7 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
     releaseDetailReqId += 1
     branchesReqId += 1
     statusInFlight = false
+    statusPendingSilent = false
     gitInFlight = false
     repoInFlight = false
     actionsInFlight = false
@@ -468,7 +472,7 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
           throw new Error(String(res.stderr || res.error || "Failed to load diff.").trim())
         }
         const preview = parseDiffPreview(res.stdout)
-        store.diffState = {
+        const nextDiff = {
           key: entry.key,
           status: "ready",
           ...preview,
@@ -478,14 +482,17 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
               ? "No textual diff to display."
               : "",
         }
+        if (silent && hadReady && getDiffSignature(nextDiff) === getDiffSignature(store.diffState)) {
+          return
+        }
+        store.diffState = nextDiff
       } catch (error) {
         if (reqId !== diffReqId) return
-        if (!(silent && hadReady)) {
-          store.diffState = {
-            key: entry.key,
-            status: "error",
-            message: String(error.message || error).slice(0, 500),
-          }
+        if (silent && hadReady) return
+        store.diffState = {
+          key: entry.key,
+          status: "error",
+          message: String(error.message || error).slice(0, 500),
         }
       }
       changed.Fire()
@@ -513,16 +520,24 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
       statusReqId += 1
       diffReqId += 1
       statusInFlight = false
+      statusPendingSilent = false
       store.statusState = { status: "no-workspace", directory: "" }
       store.expandedDiffKey = null
       store.diffState = { key: null, status: "idle" }
       changed.Fire()
       return
     }
-    if (silent && (statusInFlight || store.statusState.status === "loading")) return
+    if (silent && (statusInFlight || store.statusState.status === "loading")) {
+      statusPendingSilent = true
+      return
+    }
+    if (!silent) {
+      statusPendingSilent = false
+    }
     const reqId = ++statusReqId
     statusInFlight = true
     const hadReady = store.statusState.directory === dir && store.statusState.status === "ready"
+    const prevSignature = hadReady ? getStatusSignature(store.statusState) : ""
     if (!silent || !hadReady) {
       store.statusState = {
         ...(store.statusState.directory === dir ? store.statusState : createEmptyStatusState(dir)),
@@ -532,14 +547,21 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
       changed.Fire()
     }
     task.spawn(async () => {
+      let shouldFire = true
       try {
         const next = await loadStatusData(dir)
         if (reqId !== statusReqId) return
+        const nextSignature = getStatusSignature(next)
+        const didChange = !hadReady || nextSignature !== prevSignature
         store.statusState = next
         statusInFlight = false
-        syncRepoInfo(dir, next.githubRepoUrl)
-        if (store.repoInfo?.directory === dir && store.repoInfo?.hasPluginToml && !repoInFlight) {
-          refreshRepoInfo(dir, { force: true })
+        if (didChange || !silent) {
+          syncRepoInfo(dir, next.githubRepoUrl)
+          if (store.repoInfo?.directory === dir && store.repoInfo?.hasPluginToml && !repoInFlight) {
+            refreshRepoInfo(dir, { force: true })
+          }
+        } else {
+          shouldFire = false
         }
         if (store.expandedDiffKey) {
           const existing = findStatusEntryByKey(next, store.expandedDiffKey)
@@ -549,12 +571,15 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
             store.expandedDiffKey = null
             diffReqId += 1
             store.diffState = { key: null, status: "idle" }
+            shouldFire = true
           }
         }
       } catch (error) {
         if (reqId !== statusReqId) return
         statusInFlight = false
-        if (!(silent && hadReady)) {
+        if (silent && hadReady) {
+          shouldFire = false
+        } else {
           store.statusState = {
             status: "error",
             directory: dir,
@@ -565,7 +590,11 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
           store.diffState = { key: null, status: "idle" }
         }
       }
-      changed.Fire()
+      if (shouldFire) changed.Fire()
+      if (statusPendingSilent && store.activeDir === dir) {
+        statusPendingSilent = false
+        refreshStatus(dir, { silent: true })
+      }
     })
   }
 

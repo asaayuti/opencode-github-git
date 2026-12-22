@@ -53,12 +53,13 @@ Panel **GitHub & Git** memiliki tujuh section pada switcher atas dengan urutan *
   - Menampilkan tautan cepat ke repository GitHub workspace aktif (`owner/repo`) di kiri dan versi proyek aktif di kanan (dideteksi dari `package.json`, `plugin.toml`, `Cargo.toml`, `pyproject.toml`, atau fallback ke tag Git terbaru) pada semua tab.
 - **Halaman About**
   - Versi plugin (`vX.Y.Z`), lisensi, prasyarat, serta tautan repository/releases/issues tersedia di **Settings → About → GitHub & Git**.
-- **Auto-refresh berbasis event (bukan polling)**
+- **Auto-refresh**
   - Memantau `.git`, `.git/logs`, `.git/refs/heads`, `.git/refs/remotes`, dan `Workspace.FileChanged` dengan debounce 300 ms.
   - Perubahan commit/ref otomatis me-refresh **`Git Log`**, **`Status`**, dan **`Branches`** secara *silent* (untuk section yang sudah pernah dimuat).
-  - Perubahan file workspace atau `.git/index` otomatis me-refresh **`Status`** saja (termasuk diff yang sedang terbuka).
+  - Perubahan file workspace atau `.git/index` otomatis me-refresh **`Status`** saja (termasuk diff yang sedang terbuka), dan mengantrekan ulang event yang masuk saat refresh masih berjalan.
+  - Juga me-refresh **`Status`** secara *silent* saat panel difokuskan (`onFocus`) serta memakai fallback ringan setiap 3 detik **hanya** saat tab **`Status`** aktif dan jendela terlihat (tanpa me-render ulang UI bila tidak ada perubahan).
   - Mengabaikan file *noise* (`*.lock`, `objects/`, `COMMIT_EDITMSG`).
-  - Mengantrekan refresh saat jendela disembunyikan (`App.VisibilityChanged`) dan langsung menjalankannya saat tampil kembali.
+  - Mengantrekan refresh dan menjeda fallback saat jendela disembunyikan (`App.VisibilityChanged`), lalu langsung menjalankannya saat tampil kembali.
   - **`PR`**, **`Issues`**, **`Actions`**, dan **`Releases`** tetap di-refresh secara manual lewat tombol **`Refresh`**.
 
 ## Prasyarat

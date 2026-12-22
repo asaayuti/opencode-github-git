@@ -94,6 +94,7 @@ const SORT_OPTIONS = [
   { value: "createdAt", label: "Newest" },
 ]
 const WATCH_DEBOUNCE_MS = 300
+const STATUS_AUTO_REFRESH_MS = 3000
 const GIT_WATCH_PATHS = [
   ".git",
   ".git/logs",
@@ -186,6 +187,7 @@ module.exports = {
   GIT_SCOPES,
   SORT_OPTIONS,
   WATCH_DEBOUNCE_MS,
+  STATUS_AUTO_REFRESH_MS,
   GIT_WATCH_PATHS,
   GIT_HISTORY_FILES,
   PR_STATUS,

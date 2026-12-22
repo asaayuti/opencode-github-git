@@ -50,7 +50,7 @@ const {
 } = require("./utils")
 const { classifyDiffLine } = require("./parsers")
 
-function createRenderer({ ui, System, search, branchInput, changed, store, services, resolveDirectory, resetVisible }) {
+function createRenderer({ ui, System, search, branchInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange }) {
   function renderRows(view, rows) {
     if (rows.length === 0) {
       return [ui.text(`No matching ${store.selectedTab} pull requests.`, { px: 10, py: 10 })]
@@ -1624,6 +1624,7 @@ function createRenderer({ ui, System, search, branchInput, changed, store, servi
           onPress: view.Handler(() => {
             store.activeSection = id
             store.visible = PAGE_SIZE
+            onSectionChange?.()
             if (id === "status") {
               const dir = resolveDirectory()
               if (dir !== store.activeDir || store.statusState.status === "idle") {

@@ -1,6 +1,6 @@
 {
   "name": "opencode-github-git",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "OpenCode Desktop plugin: local/remote git log, branches (switch/create/delete), git status with inline diff and stage/discard/commit/push/release actions, authored GitHub issues & PRs, Actions runs, and Releases.",
   "type": "commonjs",
   "exports": {
