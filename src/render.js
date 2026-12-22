@@ -314,18 +314,20 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
       ])
     }
     return ui.frame(frameProps, [
-      ui.col({ w: "full", gap: 1, scrollX: true }, diffState.lines.map((line, index) => {
-        const style = classifyDiffLine(line)
-        return ui.text(line || " ", {
-          key: `diff-line-${index}`,
-          size: 11,
-          mono: true,
-          noWrap: true,
-          selectable: true,
-          ...(style.color ? { color: style.color } : {}),
-          ...(style.weight ? { weight: style.weight } : {}),
-        })
-      })),
+      ui.col({ w: "full", scrollX: true, shrink: true, minW: 0 }, [
+        ui.col({ gap: 1 }, diffState.lines.map((line, index) => {
+          const style = classifyDiffLine(line)
+          return ui.text(line || " ", {
+            key: `diff-line-${index}`,
+            size: 11,
+            mono: true,
+            noWrap: true,
+            selectable: true,
+            ...(style.color ? { color: style.color } : {}),
+            ...(style.weight ? { weight: style.weight } : {}),
+          })
+        })),
+      ]),
       ...(diffState.truncated
         ? [
             ui.text(`… Diff truncated (showing first ${MAX_DIFF_LINES} lines).`, {
@@ -1083,19 +1085,21 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
         ui.text(diffState.note, { size: 11, color: "text-weak", wrap: true }),
       ])
     }
-    return ui.frame({ ...frameProps, gap: 1, scrollX: true }, [
-      ...diffState.lines.map((line, idx) => {
-        const style = classifyDiffLine(line)
-        return ui.text(line === "" ? " " : line, {
-          key: `stash-diff-${entry.ref}-${idx}`,
-          size: 11,
-          mono: true,
-          color: style.color,
-          weight: style.weight,
-          selectable: true,
-          noWrap: true,
-        })
-      }),
+    return ui.frame(frameProps, [
+      ui.col({ w: "full", scrollX: true, shrink: true, minW: 0 }, [
+        ui.col({ gap: 1 }, diffState.lines.map((line, idx) => {
+          const style = classifyDiffLine(line)
+          return ui.text(line === "" ? " " : line, {
+            key: `stash-diff-${entry.ref}-${idx}`,
+            size: 11,
+            mono: true,
+            color: style.color,
+            weight: style.weight,
+            selectable: true,
+            noWrap: true,
+          })
+        })),
+      ]),
       ...(diffState.truncated
         ? [ui.text(`… Showing first ${MAX_DIFF_LINES} lines.`, { pt: 4, size: 11, color: "text-weak" })]
         : []),
