@@ -24,7 +24,7 @@ Panel **GitHub & Git** memiliki lima section pada switcher atas dengan urutan **
 - **Status**
   - Membaca status repo dengan `git --no-optional-locks status --porcelain=v2 -z --branch`.
   - Mengelompokkan perubahan ke **`Conflicts`**, **`Staged`**, **`Changes`**, dan **`Untracked`**, dengan sub-tab filter (`All`, `Staged`, `Changes`, `Untracked`, dan `Conflicts`).
-  - Mendukung **Stage / Unstage** per file (plus **`Stage all`** / **`Unstage all`**), **Discard** per file / **`Discard all`** (dengan dialog konfirmasi destruktif `Dialog.ConfirmAsync`, tanpa menyentuh file staged maupun konflik), serta tombol **`Commit`** / **`Push`** (menampilkan jumlah `↑N`) yang langsung mengirim prompt ke sesi OpenCode aktif dan menjalankannya otomatis (fallback ke draft composer bila belum ada sesi aktif).
+  - Mendukung **Stage / Unstage** per file (plus **`Stage all`** / **`Discard all`** yang selalu tampil, dan **`Unstage all`** saat ada file staged), **Discard** per file (dengan dialog konfirmasi destruktif `Dialog.ConfirmAsync`, tanpa menyentuh file staged maupun konflik), serta tombol **`Commit`** / **`Push`** (menampilkan jumlah `↑N`) / **`Release`** (khusus repo plugin OpenCode yang memiliki `plugin.toml`) yang langsung mengirim prompt ke sesi OpenCode aktif dan menjalankannya otomatis (fallback ke draft composer bila belum ada sesi aktif).
   - Klik baris file untuk membuka/menutup **pratinjau diff inline** (maksimal 200 baris, 400 karakter per baris; mendukung *rename*, *untracked*, konflik, deteksi file biner, dan catatan untuk direktori *untracked*).
 - **Issues**
   - Memuat issues buatan `@me` lewat `gh search issues --author @me --archived=false` (hingga 1.000 hasil).

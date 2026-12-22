@@ -35,6 +35,7 @@ const {
   formatStatusSyncSummary,
   formatGithubRepoSlug,
   formatVersionLabel,
+  bumpPatchVersion,
   shortDirName,
   getActionRunMeta,
   getStatusCodeMeta,
@@ -395,9 +396,11 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
   function renderCommitBox(view) {
     const statusState = store.statusState
     if (statusState.status !== "ready") return []
+    const activeRepoInfo = store.repoInfo?.directory === store.activeDir ? store.repoInfo : null
     const busy = Boolean(store.gitAction?.busy)
     const isSendingCommit = busy && store.gitAction?.kind === "commit"
     const isSendingPush = busy && store.gitAction?.kind === "push"
+    const isSendingRelease = busy && store.gitAction?.kind === "release"
     const stagedCount = statusState.groups?.staged?.length || 0
     const unstagedCount = statusState.groups?.unstaged?.length || 0
     const untrackedCount = statusState.groups?.untracked?.length || 0
@@ -413,6 +416,29 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
       Boolean(statusState.branch) &&
       Boolean(statusState.remoteName) &&
       !upToDate
+    const showRelease = Boolean(activeRepoInfo?.hasPluginToml)
+    const nextReleaseVersion = showRelease
+      ? bumpPatchVersion(activeRepoInfo.pluginVersion || activeRepoInfo.projectVersion)
+      : ""
+    const canRelease = showRelease &&
+      !busy &&
+      conflictsCount === 0 &&
+      !statusState.initial &&
+      !statusState.detached &&
+      Boolean(statusState.branch) &&
+      Boolean(statusState.remoteName) &&
+      Boolean(nextReleaseVersion)
+    const releaseHelp = conflictsCount > 0
+      ? "Resolve conflicts before releasing"
+      : statusState.initial
+        ? "No commits yet"
+        : statusState.detached || !statusState.branch
+          ? "Cannot release from a detached HEAD"
+          : !statusState.remoteName
+            ? "No Git remote configured"
+            : !nextReleaseVersion
+              ? "Could not compute next patch version"
+              : `Send release prompt for v${nextReleaseVersion} (bump, commit, push, CI, release, update)`
     const pushLabel = isSendingPush
       ? "Sending…"
       : aheadCount > 0
@@ -481,6 +507,21 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
             help: pushHelp,
             onPress: view.Handler(services.pushChanges),
           }),
+          ...(showRelease
+            ? [
+                ui.button({
+                  key: "plugin-release",
+                  text: isSendingRelease ? "Sending…" : "Release",
+                  icon: "cloud-upload",
+                  size: "small",
+                  variant: "ghost",
+                  loading: isSendingRelease,
+                  disabled: !canRelease,
+                  help: releaseHelp,
+                  onPress: view.Handler(services.releasePlugin),
+                }),
+              ]
+            : []),
         ]),
         ...(store.gitAction?.error
           ? [ui.text(store.gitAction.error, { key: "git-action-error", size: 11, color: "#f85149", wrap: true })]
@@ -919,20 +960,18 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
               : "No unstaged or untracked changes to discard",
             onPress: view.Handler(services.discardAll),
           }),
-          ...(statusReady && rawUnstagedTotal > 0
-            ? [
-                ui.button({
-                  key: "status-stage-all",
-                  text: "Stage all",
-                  icon: "plus",
-                  size: "small",
-                  variant: "ghost",
-                  disabled: gitActionBusy,
-                  help: "Stage all changes (git add -A)",
-                  onPress: view.Handler(services.stageAll),
-                }),
-              ]
-            : []),
+          ui.button({
+            key: "status-stage-all",
+            text: "Stage all",
+            icon: "plus",
+            size: "small",
+            variant: "ghost",
+            disabled: gitActionBusy || !statusReady || rawUnstagedTotal === 0,
+            help: rawUnstagedTotal > 0
+              ? "Stage all changes (git add -A)"
+              : "No changes to stage",
+            onPress: view.Handler(services.stageAll),
+          }),
           ...(statusReady && rawStagedTotal > 0
             ? [
                 ui.button({

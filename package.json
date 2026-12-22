@@ -1,6 +1,6 @@
 {
   "name": "opencode-github-git",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "description": "OpenCode Desktop plugin: local/remote git log, read-only git status with inline diff, authored GitHub issues & PRs, and GitHub Actions runs.",
   "type": "commonjs",
   "exports": {

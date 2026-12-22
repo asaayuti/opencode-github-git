@@ -254,6 +254,30 @@ function parseProjectVersion(fileName, text) {
   return ""
 }
 
+function parsePluginTomlMeta(text) {
+  if (!text) return null
+  let section = ""
+  let id = ""
+  let version = ""
+  const lines = String(text || "").split(/\r?\n/)
+  for (const rawLine of lines) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith("#")) continue
+    const tableMatch = line.match(/^\[([^\]]+)\]$/)
+    if (tableMatch) {
+      section = tableMatch[1].trim()
+      continue
+    }
+    if (section !== "") continue
+    const idMatch = line.match(/^id\s*=\s*["']([^"']+)["'](?:\s*#.*)?$/)
+    if (idMatch) id = idMatch[1].trim()
+    const verMatch = line.match(/^version\s*=\s*["']([^"']+)["'](?:\s*#.*)?$/)
+    if (verMatch) version = normalizeProjectVersion(verMatch[1])
+  }
+  if (!id || !version) return null
+  return { id, version }
+}
+
 module.exports = {
   normalizeWatchPath,
   classifyGitInnerPath,
@@ -264,4 +288,5 @@ module.exports = {
   classifyDiffLine,
   parseDiffPreview,
   parseProjectVersion,
+  parsePluginTomlMeta,
 }

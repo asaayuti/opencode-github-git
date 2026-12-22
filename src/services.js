@@ -10,6 +10,7 @@ const {
 const {
   parseGithubRepoUrl,
   formatGithubRepoSlug,
+  bumpPatchVersion,
   createEmptyGitState,
   createEmptyStatusState,
   createEmptyActionsState,
@@ -21,6 +22,7 @@ const {
   parseGitStatus,
   parseDiffPreview,
   parseProjectVersion,
+  parsePluginTomlMeta,
 } = require("./parsers")
 
 function createDataServices({ Process, Workspace, Composer, Sessions, Server, Layout, Dialog, store, changed, resolveDirectory }) {
@@ -102,6 +104,12 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
   }
 
   async function loadProjectVersion(dir, repoRoot) {
+    let hasPluginToml = false
+    let pluginId = ""
+    let pluginVersion = ""
+    let hasPackageJson = false
+    let projectVersion = ""
+    let projectVersionSource = ""
     if (Workspace?.ReadFileAsync && dir && dir === store.activeDir) {
       const reads = await Promise.all(
         PROJECT_MANIFEST_FILES.map(async (fileName) => {
@@ -114,18 +122,42 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
         }),
       )
       for (const { fileName, text } of reads) {
-        const version = parseProjectVersion(fileName, text)
-        if (version) return { projectVersion: version, projectVersionSource: fileName }
+        if (fileName === "package.json" && text) hasPackageJson = true
+        if (fileName === "plugin.toml" && text) {
+          const meta = parsePluginTomlMeta(text)
+          if (meta) {
+            hasPluginToml = true
+            pluginId = meta.id
+            pluginVersion = meta.version
+          }
+        }
+        if (!projectVersion) {
+          const version = parseProjectVersion(fileName, text)
+          if (version) {
+            projectVersion = version
+            projectVersionSource = fileName
+          }
+        }
       }
     }
-    if (repoRoot) {
+    if (!projectVersion && repoRoot) {
       const tagRes = await runGit(repoRoot, ["describe", "--tags", "--abbrev=0"])
       if (tagRes.ok) {
         const tag = String(tagRes.stdout || "").trim().split(/\r?\n/)[0]
-        if (tag) return { projectVersion: tag, projectVersionSource: "Git tag" }
+        if (tag) {
+          projectVersion = tag
+          projectVersionSource = "Git tag"
+        }
       }
     }
-    return { projectVersion: "", projectVersionSource: "" }
+    return {
+      projectVersion,
+      projectVersionSource,
+      hasPluginToml,
+      pluginId,
+      pluginVersion,
+      hasPackageJson,
+    }
   }
 
   async function loadRepoInfo(dir) {
@@ -145,8 +177,7 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
       directory: dir,
       githubRepoUrl,
       versionLoaded: true,
-      projectVersion: versionInfo.projectVersion,
-      projectVersionSource: versionInfo.projectVersionSource,
+      ...versionInfo,
     }
   }
 
@@ -163,6 +194,10 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
         versionLoaded: true,
         projectVersion: "",
         projectVersionSource: "",
+        hasPluginToml: false,
+        pluginId: "",
+        pluginVersion: "",
+        hasPackageJson: false,
       }
       return
     }
@@ -178,6 +213,10 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
       versionLoaded: Boolean(prev?.versionLoaded),
       projectVersion: prev?.projectVersion || "",
       projectVersionSource: prev?.projectVersionSource || "",
+      hasPluginToml: Boolean(prev?.hasPluginToml),
+      pluginId: prev?.pluginId || "",
+      pluginVersion: prev?.pluginVersion || "",
+      hasPackageJson: Boolean(prev?.hasPackageJson),
     }
     task.spawn(async () => {
       try {
@@ -1125,6 +1164,59 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
     })
   }
 
+  function releasePlugin() {
+    if (store.gitAction?.busy) return
+    const statusState = store.statusState
+    const repoInfo = store.repoInfo?.directory === store.activeDir ? store.repoInfo : null
+    const dir = statusState.repoRoot || store.activeDir
+    if (!dir || statusState.status !== "ready") return
+    if (!repoInfo?.hasPluginToml) {
+      store.gitAction = { busy: false, kind: null, error: "No plugin.toml found in this workspace.", message: null }
+      changed.Fire()
+      return
+    }
+    if ((statusState.groups?.conflicts?.length || 0) > 0) {
+      store.gitAction = { busy: false, kind: null, error: "Resolve conflicts before releasing.", message: null }
+      changed.Fire()
+      return
+    }
+    if (statusState.initial) {
+      store.gitAction = { busy: false, kind: null, error: "No commits yet.", message: null }
+      changed.Fire()
+      return
+    }
+    if (statusState.detached || !statusState.branch) {
+      store.gitAction = { busy: false, kind: null, error: "Cannot release from a detached HEAD.", message: null }
+      changed.Fire()
+      return
+    }
+    if (!statusState.remoteName) {
+      store.gitAction = { busy: false, kind: null, error: "No Git remote configured.", message: null }
+      changed.Fire()
+      return
+    }
+    const currentVersion = repoInfo.pluginVersion || repoInfo.projectVersion
+    const nextVersion = bumpPatchVersion(currentVersion)
+    if (!nextVersion) {
+      store.gitAction = { busy: false, kind: null, error: `Could not compute next patch version from "${currentVersion}".`, message: null }
+      changed.Fire()
+      return
+    }
+    const targetManifests = repoInfo.hasPackageJson ? "`plugin.toml` and `package.json`" : "`plugin.toml`"
+    const slug = repoInfo.githubRepoUrl ? formatGithubRepoSlug(repoInfo.githubRepoUrl) : ""
+    const updateTarget = slug ? `github:${slug}` : repoInfo.pluginId
+    const prompt = [
+      `In ${dir}, prepare and publish patch release \`v${nextVersion}\` (from \`${currentVersion}\`):`,
+      `1. Bump the version to \`${nextVersion}\` in ${targetManifests} (and rebuild bundle if the repo has a build/bundle script).`,
+      `2. Review changes, commit them, and push to \`${statusState.remoteName}/${statusState.branch}\`.`,
+      `3. Wait for GitHub Actions CI to pass for the pushed commit.`,
+      `4. Create annotated tag \`v${nextVersion}\`, push it, and publish GitHub Release \`v${nextVersion}\` with concise release notes.`,
+      `5. Update the installed plugin (\`opencode plugin update ${updateTarget}\`) and verify the installed version.`,
+      "Report each step and result clearly.",
+    ].join("\n")
+    sendPromptToSession(prompt, "release", `Release v${nextVersion} prompt sent to session.`)
+  }
+
   function refreshActiveSection(options) {
     if (!options?.silent && store.activeDir) {
       refreshRepoInfo(store.activeDir, { force: true })
@@ -1157,6 +1249,7 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
     discardAll,
     commitChanges,
     pushChanges,
+    releasePlugin,
   }
 }
 

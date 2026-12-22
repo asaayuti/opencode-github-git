@@ -1,6 +1,6 @@
 id = "opencode-github-git"
 name = "GitHub & Git"
-version = "1.0.8"
+version = "1.0.9"
 contract = "1.21"
 entry = "init.js"
 description = "List your authored GitHub pull requests and issues, inspect GitHub Actions workflow runs, git status, and local/remote git logs."

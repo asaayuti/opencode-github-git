@@ -24,7 +24,7 @@ The **GitHub & Git** panel provides five sections in the top switcher in the ord
 - **Status**
   - Reads repository status with `git --no-optional-locks status --porcelain=v2 -z --branch`.
   - Groups changes into **`Conflicts`**, **`Staged`**, **`Changes`**, and **`Untracked`**, with scope sub-tabs (`All`, `Staged`, `Changes`, `Untracked`, and `Conflicts`).
-  - Supports **Stage / Unstage** per file (plus **`Stage all`** / **`Unstage all`**), **Discard** per file / **`Discard all`** (with destructive confirmation via `Dialog.ConfirmAsync`, leaving staged changes and conflicts untouched), and **`Commit`** / **`Push`** action buttons (showing `↑N` ahead count) that send a prompt directly to the active OpenCode session and run it automatically (falling back to the draft composer when no session is active).
+  - Supports **Stage / Unstage** per file (plus always-visible **`Stage all`** / **`Discard all`**, and **`Unstage all`** when staged files exist), **Discard** per file (with destructive confirmation via `Dialog.ConfirmAsync`, leaving staged changes and conflicts untouched), and **`Commit`** / **`Push`** (showing `↑N` ahead count) / **`Release`** (shown only in OpenCode plugin repos with `plugin.toml`) buttons that send a prompt directly to the active OpenCode session and run it automatically (falling back to the draft composer when no session is active).
   - Click any file row to toggle an **inline diff preview** (up to 200 lines, 400 characters per line; supports renames, untracked files, conflicts, binary detection, and notices for untracked directories).
 - **Issues**
   - Lists issues authored by `@me` via `gh search issues --author @me --archived=false` (up to 1,000 results).

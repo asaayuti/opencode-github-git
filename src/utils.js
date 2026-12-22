@@ -88,6 +88,10 @@ function createEmptyRepoInfo(directory) {
     versionLoaded: false,
     projectVersion: "",
     projectVersionSource: "",
+    hasPluginToml: false,
+    pluginId: "",
+    pluginVersion: "",
+    hasPackageJson: false,
   }
 }
 
@@ -95,6 +99,12 @@ function formatVersionLabel(rawVersion) {
   const raw = String(rawVersion || "").trim()
   if (!raw) return ""
   return /^v/i.test(raw) ? raw : `v${raw}`
+}
+
+function bumpPatchVersion(rawVersion) {
+  const match = String(rawVersion || "").trim().replace(/^v/i, "").match(/^(\d+)\.(\d+)\.(\d+)$/)
+  if (!match) return ""
+  return `${match[1]}.${match[2]}.${Number(match[3]) + 1}`
 }
 
 function createEmptyActionsState(directory) {
@@ -145,6 +155,7 @@ module.exports = {
   createEmptyActionsState,
   formatGithubRepoSlug,
   formatVersionLabel,
+  bumpPatchVersion,
   getActionRunMeta,
   getStatusCodeMeta,
   findStatusEntryByKey,
