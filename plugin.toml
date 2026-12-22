@@ -5,7 +5,3 @@ contract = "1.21"
 entry = "init.js"
 description = "List your authored GitHub pull requests and issues, and inspect git status and local/remote git logs."
 capabilities = ["process"]
-
-[[stores]]
-name = "autoRefreshInterval"
-scope = "global"

@@ -54,24 +54,74 @@ const SORT_OPTIONS = [
   { value: "updatedAt", label: "Updated" },
   { value: "createdAt", label: "Newest" },
 ]
-const AUTO_REFRESH_DEFAULT = "30"
-const AUTO_REFRESH_OPTIONS = [
-  { value: "off", label: "Auto off" },
-  { value: "10", label: "Auto 10s" },
-  { value: "30", label: "Auto 30s" },
-  { value: "60", label: "Auto 1m" },
-  { value: "300", label: "Auto 5m" },
+const WATCH_DEBOUNCE_MS = 300
+const GIT_WATCH_PATHS = [
+  ".git",
+  ".git/logs",
+  ".git/refs/heads",
+  ".git/refs/remotes",
 ]
-const AUTO_REFRESH_MS = {
-  "10": 10_000,
-  "30": 30_000,
-  "60": 60_000,
-  "300": 300_000,
+const GIT_HISTORY_FILES = new Set([
+  "head",
+  "orig_head",
+  "fetch_head",
+  "merge_head",
+  "cherry_pick_head",
+  "revert_head",
+  "rebase_head",
+  "packed-refs",
+])
+
+function normalizeWatchPath(rawPath) {
+  return String(rawPath || "").replace(/\\/g, "/").replace(/^\.\//, "")
 }
 
-function normalizeAutoRefreshInterval(value) {
-  const raw = String(value || "").trim()
-  return AUTO_REFRESH_OPTIONS.some((option) => option.value === raw) ? raw : AUTO_REFRESH_DEFAULT
+function classifyGitInnerPath(innerPath) {
+  const rel = normalizeWatchPath(innerPath).replace(/^\/+/, "")
+  if (!rel) return { status: false, git: false }
+  const lower = rel.toLowerCase()
+  if (lower.endsWith(".lock") || lower === "commit_editmsg") {
+    return { status: false, git: false }
+  }
+  if (lower === "objects" || lower.startsWith("objects/")) {
+    return { status: false, git: false }
+  }
+  if (
+    GIT_HISTORY_FILES.has(lower) ||
+    lower === "refs" ||
+    lower.startsWith("refs/") ||
+    lower === "logs" ||
+    lower.startsWith("logs/")
+  ) {
+    return { status: true, git: true }
+  }
+  if (lower === "index" || lower === "info/exclude") {
+    return { status: true, git: false }
+  }
+  return { status: false, git: false }
+}
+
+function classifyChangedPath(rawPath, source) {
+  const norm = normalizeWatchPath(rawPath)
+  if (!norm) return { status: false, git: false }
+  const lower = norm.toLowerCase()
+  if (lower.endsWith(".lock")) return { status: false, git: false }
+
+  if (source === "git-ref") {
+    return { status: true, git: true }
+  }
+  if (source === "git-dir") {
+    const gitIdx = lower.lastIndexOf("/.git/")
+    if (gitIdx >= 0) return classifyGitInnerPath(norm.slice(gitIdx + 6))
+    if (lower.startsWith(".git/")) return classifyGitInnerPath(norm.slice(5))
+    return classifyGitInnerPath(norm)
+  }
+
+  const gitIdx = lower.lastIndexOf("/.git/")
+  if (gitIdx >= 0) return classifyGitInnerPath(norm.slice(gitIdx + 6))
+  if (lower === ".git") return { status: false, git: false }
+  if (lower.startsWith(".git/")) return classifyGitInnerPath(norm.slice(5))
+  return { status: true, git: false }
 }
 const PR_STATUS = {
   open: { label: "Open", color: "#3fb950" },
@@ -340,15 +390,14 @@ module.exports = plugin.defineWindow((ctx) => {
   const System = ctx.GetService("System")
   const Sessions = ctx.GetService("Sessions")
   const Composer = ctx.GetService("Composer")
-  let Store = null
+  let Workspace = null
   let App = null
   try {
-    Store = ctx.GetService("Store")
+    Workspace = ctx.GetService("Workspace")
   } catch {}
   try {
     App = ctx.GetService("App")
   } catch {}
-  const autoRefreshStore = Store?.Value?.("autoRefreshInterval", AUTO_REFRESH_DEFAULT) || null
   const changed = ctx.CreateSignal()
   const search = ctx.CreateEditor("")
   let state = { status: "idle" }
@@ -359,9 +408,13 @@ module.exports = plugin.defineWindow((ctx) => {
   let issuesInFlight = false
   let statusInFlight = false
   let gitInFlight = false
-  let autoRefreshInterval = normalizeAutoRefreshInterval(autoRefreshStore?.Get?.())
   let windowVisible = true
-  let refreshTimer = null
+  let watchHandles = []
+  let watchConns = []
+  let watchedDir = ""
+  let watchDebounceTimer = null
+  let pendingStatusRefresh = false
+  let pendingGitRefresh = false
   let activeSection = "prs"
   let selectedTab = "open"
   let issueScope = "open"
@@ -378,13 +431,6 @@ module.exports = plugin.defineWindow((ctx) => {
   let gitState = createEmptyGitState("")
   let gitReqId = 0
 
-  function isActiveSectionLoaded() {
-    if (activeSection === "status") return statusState.status !== "idle"
-    if (activeSection === "git") return gitState.status !== "idle"
-    if (activeSection === "issues") return issueState.status !== "idle"
-    return state.status !== "idle"
-  }
-
   function refreshActiveSection(options) {
     if (activeSection === "status") refreshStatus(activeDir, options)
     else if (activeSection === "git") refreshGit(activeDir, options)
@@ -392,22 +438,85 @@ module.exports = plugin.defineWindow((ctx) => {
     else refresh(options)
   }
 
-  function stopAutoRefresh() {
-    if (refreshTimer !== null) {
-      clearInterval(refreshTimer)
-      refreshTimer = null
+  function clearWatchDebounce() {
+    if (watchDebounceTimer !== null) {
+      clearTimeout(watchDebounceTimer)
+      watchDebounceTimer = null
     }
   }
 
-  function scheduleAutoRefresh() {
-    stopAutoRefresh()
+  function closeGitWatchers() {
+    for (const conn of watchConns) {
+      try {
+        conn?.Disconnect?.()
+      } catch {}
+    }
+    watchConns = []
+    for (const handle of watchHandles) {
+      try {
+        handle?.Close?.()
+      } catch {}
+    }
+    watchHandles = []
+    watchedDir = ""
+  }
+
+  function flushPendingWatchRefreshes() {
     if (!windowVisible) return
-    const ms = AUTO_REFRESH_MS[autoRefreshInterval]
-    if (!ms) return
-    refreshTimer = setInterval(() => {
-      if (!windowVisible || !isActiveSectionLoaded()) return
-      refreshActiveSection({ silent: true })
-    }, ms)
+    const doStatus = pendingStatusRefresh
+    const doGit = pendingGitRefresh
+    pendingStatusRefresh = false
+    pendingGitRefresh = false
+    if (doStatus && statusState.status !== "idle") {
+      refreshStatus(activeDir, { silent: true })
+    }
+    if (doGit && gitState.status !== "idle") {
+      refreshGit(activeDir, { silent: true })
+    }
+  }
+
+  function scheduleWatchRefresh(effect) {
+    if (effect.status && statusState.status !== "idle") pendingStatusRefresh = true
+    if (effect.git && gitState.status !== "idle") pendingGitRefresh = true
+    if (!pendingStatusRefresh && !pendingGitRefresh) return
+    if (!windowVisible) return
+    clearWatchDebounce()
+    watchDebounceTimer = setTimeout(() => {
+      watchDebounceTimer = null
+      flushPendingWatchRefreshes()
+    }, WATCH_DEBOUNCE_MS)
+  }
+
+  function handleWatchedPath(rawPath, source) {
+    const effect = classifyChangedPath(rawPath, source)
+    if (!effect.status && !effect.git) return
+    scheduleWatchRefresh(effect)
+  }
+
+  function setupGitWatchers(dir) {
+    if (!Workspace?.WatchPath) return
+    const targetDir = dir || ""
+    if (!targetDir) {
+      closeGitWatchers()
+      return
+    }
+    if (targetDir === watchedDir && watchHandles.length > 0) return
+    closeGitWatchers()
+    watchedDir = targetDir
+    for (const relPath of GIT_WATCH_PATHS) {
+      try {
+        const handle = Workspace.WatchPath(relPath)
+        if (!handle) continue
+        watchHandles.push(handle)
+        const source = relPath === ".git" ? "git-dir" : "git-ref"
+        const conn = handle.Changed?.Connect?.((changedPath) => {
+          handleWatchedPath(changedPath || relPath, source)
+        })
+        if (conn) watchConns.push(conn)
+      } catch {
+        // Path may not exist yet (e.g. non-git folder or repo without remotes).
+      }
+    }
   }
 
   function resetVisible() {
@@ -437,6 +546,10 @@ module.exports = plugin.defineWindow((ctx) => {
     diffReqId += 1
     statusInFlight = false
     gitInFlight = false
+    pendingStatusRefresh = false
+    pendingGitRefresh = false
+    clearWatchDebounce()
+    setupGitWatchers(nextDir)
     gitState = createEmptyGitState(nextDir)
     statusState = createEmptyStatusState(nextDir)
     expandedDiffKey = null
@@ -457,31 +570,24 @@ module.exports = plugin.defineWindow((ctx) => {
     const didChange = syncDirectory(session?.directory)
     if (didChange) changed.Fire()
   })
-  const autoRefreshConn = autoRefreshStore?.Changed?.Connect?.((nextValue) => {
-    const normalized = normalizeAutoRefreshInterval(nextValue)
-    if (normalized === autoRefreshInterval) return
-    autoRefreshInterval = normalized
-    scheduleAutoRefresh()
-    changed.Fire()
+  const fileChangedConn = Workspace?.FileChanged?.Connect?.((changedPath) => {
+    handleWatchedPath(changedPath, "workspace")
   })
   const visibilityConn = App?.VisibilityChanged?.Connect?.((isVisible) => {
     const nextVisible = Boolean(isVisible)
     if (nextVisible === windowVisible) return
     windowVisible = nextVisible
     if (!windowVisible) {
-      stopAutoRefresh()
+      clearWatchDebounce()
       return
     }
-    scheduleAutoRefresh()
-    if (AUTO_REFRESH_MS[autoRefreshInterval] && isActiveSectionLoaded()) {
-      refreshActiveSection({ silent: true })
-    }
+    flushPendingWatchRefreshes()
   })
-  scheduleAutoRefresh()
   ctx.Disposing?.Connect?.(() => {
-    stopAutoRefresh()
+    clearWatchDebounce()
+    closeGitWatchers()
     routedConn?.Disconnect?.()
-    autoRefreshConn?.Disconnect?.()
+    fileChangedConn?.Disconnect?.()
     visibilityConn?.Disconnect?.()
   })
 
@@ -1636,20 +1742,6 @@ module.exports = plugin.defineWindow((ctx) => {
     return ui.col({ w: "full", h: "full", gap: 8, px: 12, py: 12 }, [
       ui.row({ gap: 6, align: "center" }, [
         ui.text(headerTitle, { size: 20, weight: "semibold", grow: 1 }),
-        ui.select({
-          key: "auto-refresh",
-          label: "Auto refresh interval",
-          help: "Auto refresh interval for the active section",
-          value: autoRefreshInterval,
-          options: AUTO_REFRESH_OPTIONS,
-          onChange: view.Handler(({ value }) => {
-            if (!AUTO_REFRESH_OPTIONS.some((option) => option.value === value)) return
-            autoRefreshInterval = value
-            autoRefreshStore?.Set?.(value)
-            scheduleAutoRefresh()
-            changed.Fire()
-          }),
-        }),
         ui.button({
           text: "Refresh",
           disabled: isRefreshing,
