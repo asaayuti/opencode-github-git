@@ -1,0 +1,116 @@
+# GitHub & Git (`opencode-github-git`)
+
+Plugin **OpenCode Desktop** untuk melihat riwayat commit Git (lokal & remote), memeriksa status perubahan workspace lengkap dengan pratinjau diff inline, serta menelusuri Pull Requests dan Issues GitHub buatan Anda dalam satu panel.
+
+## Fitur
+
+Panel **GitHub & Git** memiliki empat section pada switcher atas dengan urutan **`Git Log | Status | Issues | PR`** (saat panel pertama dibuka, section aktif default adalah **`PR`**):
+
+- **Git Log**
+  - Menampilkan hingga 200 commit terbaru untuk scope **`Local`** dan **`Remote`**.
+  - Baris ringkasan menampilkan nama repo, branch aktif, ref remote, serta status sinkronisasi (`ahead`/`behind`).
+  - Tombol **`Fetch`** untuk menjalankan `git fetch` secara manual (tidak ada auto-fetch).
+  - Tautan commit/repo ke GitHub bila URL remote mengarah ke `github.com`.
+- **Status** *(read-only)*
+  - Membaca status repo dengan `git --no-optional-locks status --porcelain=v2 -z --branch`.
+  - Mengelompokkan perubahan ke **`Conflicts`**, **`Staged`**, **`Changes`**, dan **`Untracked`**, dengan sub-tab filter (`All`, `Staged`, `Changes`, `Untracked`, dan `Conflicts`).
+  - Klik baris file untuk membuka/menutup **pratinjau diff inline** (maksimal 200 baris, 400 karakter per baris; mendukung *rename*, *untracked*, konflik, deteksi file biner, dan catatan untuk direktori *untracked*).
+- **Issues**
+  - Memuat issues buatan `@me` lewat `gh search issues --author @me --archived=false` (hingga 1.000 hasil).
+  - Toggle **`Open`** / **`Closed`**, pengurutan **`Updated`** / **`Newest`**, jumlah komentar, dan chip label (maksimal 5 + `+N`).
+  - Pencarian mencocokkan judul, repository, `#nomor`, author, dan nama label.
+- **PR**
+  - Memuat pull requests buatan `@me` lewat `gh search prs --author @me --archived=false` (hingga 1.000 hasil).
+  - Toggle **`Open`** / **`Closed`**, pengurutan **`Updated`** / **`Newest`**, dan pencarian berdasarkan judul, repository, atau `#nomor`.
+- **Auto-refresh berbasis event (bukan polling)**
+  - Memantau `.git`, `.git/logs`, `.git/refs/heads`, `.git/refs/remotes`, dan `Workspace.FileChanged` dengan debounce 300 ms.
+  - Perubahan commit/ref otomatis me-refresh **`Git Log`** dan **`Status`** secara *silent* (untuk section yang sudah pernah dimuat).
+  - Perubahan file workspace atau `.git/index` otomatis me-refresh **`Status`** saja (termasuk diff yang sedang terbuka).
+  - Mengabaikan file *noise* (`*.lock`, `objects/`, `COMMIT_EDITMSG`).
+  - Mengantrekan refresh saat jendela disembunyikan (`App.VisibilityChanged`) dan langsung menjalankannya saat tampil kembali.
+  - **`PR`** dan **`Issues`** tetap di-refresh secara manual lewat tombol **`Refresh`**.
+
+## Prasyarat
+
+- **OpenCode Desktop** dengan dukungan plugin GUI (`contract = "1.21"`).
+- **`git`** tersedia di `PATH` (untuk fitur **Git Log** dan **Status**).
+- **GitHub CLI (`gh`)** tersedia di `PATH` dan sudah login (`gh auth login`) untuk fitur **PR** dan **Issues**.
+- **Node.js** (hanya diperlukan bila membangun ulang `init.js` dari `src/`; tidak ada dependensi npm eksternal).
+
+## Struktur File
+
+```text
+opencode-github-git/
+├── plugin.toml          # Manifest plugin OpenCode (id, name, entry, contract, capabilities)
+├── init.js              # Hasil bundle CommonJS tunggal yang dimuat oleh OpenCode Desktop (jangan diedit langsung)
+├── scripts/
+│   └── build.mjs        # Bundler Node murni tanpa dependensi eksternal (ESM)
+└── src/
+    ├── constants.js     # Konstanta, urutan section, metadata status, regex URL GitHub, dan konfigurasi watcher
+    ├── utils.js         # Helper murni (warna label, parser URL repo GitHub, format tanggal & ringkasan sync)
+    ├── parsers.js       # Klasifikasi path watcher serta parser git log, git status, dan diff preview
+    ├── watchers.js      # Watcher perubahan Git/workspace, debounce 300 ms, antrean hidden, dan cleanup
+    ├── services.js      # Pemanggilan CLI git/gh, pembatalan request saat pindah repo, dan refresh silent
+    ├── render.js        # Komponen UI panel, baris daftar, preview diff, meta row, dan sub-tab
+    └── main.js          # Entry point plugin.defineWindow (registrasi store, service, watcher, panel, command)
+```
+
+## Cara Build
+
+Runtime OpenCode Desktop memuat satu file CommonJS (`init.js`). Setelah mengubah file mana pun di dalam `src/`, jalankan build ulang:
+
+```bash
+node scripts/build.mjs
+```
+
+Untuk memeriksa apakah `init.js` sudah sinkron dengan sumber di `src/`:
+
+```bash
+node scripts/build.mjs --check
+```
+
+Jika ingin memverifikasi sintaks seluruh file sumber dan hasil bundle:
+
+```bash
+node --check src/*.js init.js
+```
+
+> **Catatan:** Jangan mengedit `init.js` secara langsung karena akan tertimpa setiap kali `node scripts/build.mjs` dijalankan.
+
+## Cara Memasang di OpenCode Desktop
+
+1. Clone repository ini ke folder lokal Anda:
+
+   ```bash
+   git clone https://github.com/asaayuti/opencode-github-git.git
+   ```
+
+2. Daftarkan path absolut folder repository ke array `plugins` di `~/.config/opencode/opencode.json`:
+
+   ```json
+   {
+     "plugins": [
+       "/path/to/opencode-github-git"
+     ]
+   }
+   ```
+
+   *(Ganti `/path/to/opencode-github-git` dengan lokasi hasil clone di mesin Anda.)*
+
+3. Reload plugin atau restart **OpenCode Desktop**.
+4. Buka panel melalui launcher panel **GitHub & Git** atau lewat command **`Open GitHub & Git`**.
+
+### Memperbarui Plugin
+
+```bash
+cd /path/to/opencode-github-git
+git pull
+```
+
+File `init.js` hasil build ikut disertakan di repository, jadi Anda tidak perlu menjalankan build ulang kecuali memodifikasi kode di `src/`. Setelah menarik perubahan, reload plugin atau restart **OpenCode Desktop**.
+
+## Batasan
+
+- Fitur **Status** bersifat *read-only* (tidak mendukung *stage*, *unstage*, *discard*, *commit*, atau *push*).
+- Jika workspace yang dibuka adalah subdirektori di dalam repo atau *worktree* yang folder `.git`-nya berada di luar root workspace, watcher `.git` mungkin dilewati dengan aman dan tombol **`Refresh`** manual tetap berfungsi.
+- Hasil **PR** dan **Issues** dibatasi hingga 1.000 item terbaru dari pencarian GitHub CLI, sedangkan **Git Log** dibatasi hingga 200 commit terbaru.
