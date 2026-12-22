@@ -1,7 +1,7 @@
 id = "my-closed-prs"
-name = "My Closed PRs"
+name = "Authored Pull Requests"
 version = "1.0.0"
 contract = "1.21"
 entry = "init.js"
-description = "List your closed and merged GitHub pull requests across repositories."
+description = "List your open, merged, and closed GitHub pull requests across repositories."
 capabilities = ["process"]
