@@ -906,51 +906,45 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
               }),
             })
           }),
-          ...(statusReady && (rawUnstagedTotal > 0 || rawStagedTotal > 0)
+          ui.spacer({ grow: 1 }),
+          ui.button({
+            key: "status-discard-all",
+            text: "Discard all",
+            icon: "arrow-undo-down",
+            size: "small",
+            variant: "ghost",
+            disabled: gitActionBusy || !statusReady || rawDiscardableTotal === 0,
+            help: rawDiscardableTotal > 0
+              ? "Discard all unstaged and untracked changes (with confirmation)"
+              : "No unstaged or untracked changes to discard",
+            onPress: view.Handler(services.discardAll),
+          }),
+          ...(statusReady && rawUnstagedTotal > 0
             ? [
-                ui.spacer({ grow: 1 }),
-                ...(rawDiscardableTotal > 0
-                  ? [
-                      ui.button({
-                        key: "status-discard-all",
-                        text: "Discard all",
-                        icon: "arrow-undo-down",
-                        size: "small",
-                        variant: "ghost",
-                        disabled: gitActionBusy,
-                        help: "Discard all unstaged and untracked changes (with confirmation)",
-                        onPress: view.Handler(services.discardAll),
-                      }),
-                    ]
-                  : []),
-                ...(rawUnstagedTotal > 0
-                  ? [
-                      ui.button({
-                        key: "status-stage-all",
-                        text: "Stage all",
-                        icon: "plus",
-                        size: "small",
-                        variant: "ghost",
-                        disabled: gitActionBusy,
-                        help: "Stage all changes (git add -A)",
-                        onPress: view.Handler(services.stageAll),
-                      }),
-                    ]
-                  : []),
-                ...(rawStagedTotal > 0
-                  ? [
-                      ui.button({
-                        key: "status-unstage-all",
-                        text: "Unstage all",
-                        icon: "minus",
-                        size: "small",
-                        variant: "ghost",
-                        disabled: gitActionBusy,
-                        help: "Unstage all staged changes",
-                        onPress: view.Handler(services.unstageAll),
-                      }),
-                    ]
-                  : []),
+                ui.button({
+                  key: "status-stage-all",
+                  text: "Stage all",
+                  icon: "plus",
+                  size: "small",
+                  variant: "ghost",
+                  disabled: gitActionBusy,
+                  help: "Stage all changes (git add -A)",
+                  onPress: view.Handler(services.stageAll),
+                }),
+              ]
+            : []),
+          ...(statusReady && rawStagedTotal > 0
+            ? [
+                ui.button({
+                  key: "status-unstage-all",
+                  text: "Unstage all",
+                  icon: "minus",
+                  size: "small",
+                  variant: "ghost",
+                  disabled: gitActionBusy,
+                  help: "Unstage all staged changes",
+                  onPress: view.Handler(services.unstageAll),
+                }),
               ]
             : []),
         ])
