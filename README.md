@@ -49,6 +49,7 @@ The **GitHub & Git** panel provides five sections in the top switcher in the ord
 
 ```text
 opencode-github-git/
+├── package.json         # Package metadata and ./gui-experimental export for opencode plugin add
 ├── plugin.toml          # OpenCode plugin manifest (id, name, entry, contract, capabilities)
 ├── init.js              # Single CommonJS bundle loaded by OpenCode Desktop (do not edit directly)
 ├── scripts/
@@ -89,6 +90,32 @@ done
 
 ## Installation in OpenCode Desktop
 
+Install directly from GitHub with the OpenCode CLI:
+
+```bash
+opencode plugin add github:asaayuti/opencode-github-git
+```
+
+To follow the `master` branch for automatic updates:
+
+```bash
+opencode plugin add github:asaayuti/opencode-github-git#master
+```
+
+Then reload plugins (or run `/reload`) in **OpenCode Desktop**, and open the panel from the **GitHub & Git** launcher or via the **`Open GitHub & Git`** command.
+
+### Updating & Removing
+
+```bash
+opencode plugin check
+opencode plugin update github:asaayuti/opencode-github-git
+opencode plugin remove github:asaayuti/opencode-github-git
+```
+
+*(If you installed with `#master`, pass `github:asaayuti/opencode-github-git#master` to `remove`.)*
+
+### Local Development
+
 1. Clone this repository locally:
 
    ```bash
@@ -108,16 +135,8 @@ done
    *(Replace `/path/to/opencode-github-git` with the path on your machine.)*
 
 3. Reload plugins (or run `/reload`) in **OpenCode Desktop**.
-4. Open the panel from the **GitHub & Git** launcher or via the **`Open GitHub & Git`** command.
 
-### Updating
-
-```bash
-cd /path/to/opencode-github-git
-git pull
-```
-
-The pre-built `init.js` is committed to the repository, so you do not need to rebuild unless you modify files in `src/`. After pulling updates, reload plugins (or run `/reload`) in **OpenCode Desktop**.
+The pre-built `init.js` is committed to the repository, so you do not need to rebuild unless you modify files in `src/`.
 
 ## Limitations
 

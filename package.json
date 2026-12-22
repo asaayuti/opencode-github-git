@@ -1,0 +1,30 @@
+{
+  "name": "opencode-github-git",
+  "version": "1.0.0",
+  "description": "OpenCode Desktop plugin: local/remote git log, read-only git status with inline diff, authored GitHub issues & PRs, and GitHub Actions runs.",
+  "type": "commonjs",
+  "exports": {
+    "./gui-experimental": "./plugin.toml"
+  },
+  "files": [
+    "plugin.toml",
+    "init.js",
+    "LICENSE",
+    "README.md",
+    "README.id.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:check": "node scripts/build.mjs --check"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/asaayuti/opencode-github-git.git"
+  },
+  "homepage": "https://github.com/asaayuti/opencode-github-git#readme",
+  "bugs": {
+    "url": "https://github.com/asaayuti/opencode-github-git/issues"
+  },
+  "author": "Ahmad Sayuti",
+  "license": "MIT"
+}

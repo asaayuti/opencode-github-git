@@ -49,6 +49,7 @@ Panel **GitHub & Git** memiliki lima section pada switcher atas dengan urutan **
 
 ```text
 opencode-github-git/
+├── package.json         # Metadata package dan export ./gui-experimental untuk opencode plugin add
 ├── plugin.toml          # Manifest plugin OpenCode (id, name, entry, contract, capabilities)
 ├── init.js              # Hasil bundle CommonJS tunggal yang dimuat oleh OpenCode Desktop (jangan diedit langsung)
 ├── scripts/
@@ -89,6 +90,32 @@ done
 
 ## Cara Memasang di OpenCode Desktop
 
+Pasang langsung dari GitHub menggunakan OpenCode CLI:
+
+```bash
+opencode plugin add github:asaayuti/opencode-github-git
+```
+
+Untuk mengikuti branch `master` agar otomatis mendapat pembaruan:
+
+```bash
+opencode plugin add github:asaayuti/opencode-github-git#master
+```
+
+Setelah itu reload plugin (atau jalankan `/reload`) di **OpenCode Desktop**, lalu buka panel melalui launcher **GitHub & Git** atau command **`Open GitHub & Git`**.
+
+### Memperbarui & Menghapus
+
+```bash
+opencode plugin check
+opencode plugin update github:asaayuti/opencode-github-git
+opencode plugin remove github:asaayuti/opencode-github-git
+```
+
+*(Jika memasang dengan `#master`, gunakan `github:asaayuti/opencode-github-git#master` saat `remove`.)*
+
+### Pengembangan Lokal
+
 1. Clone repository ini ke folder lokal Anda:
 
    ```bash
@@ -108,16 +135,8 @@ done
    *(Ganti `/path/to/opencode-github-git` dengan lokasi hasil clone di mesin Anda.)*
 
 3. Reload plugin (atau jalankan `/reload`) di **OpenCode Desktop**.
-4. Buka panel melalui launcher panel **GitHub & Git** atau lewat command **`Open GitHub & Git`**.
 
-### Memperbarui Plugin
-
-```bash
-cd /path/to/opencode-github-git
-git pull
-```
-
-File `init.js` hasil build ikut disertakan di repository, jadi Anda tidak perlu menjalankan build ulang kecuali memodifikasi kode di `src/`. Setelah menarik perubahan, reload plugin (atau jalankan `/reload`) di **OpenCode Desktop**.
+File `init.js` hasil build ikut disertakan di repository, jadi Anda tidak perlu menjalankan build ulang kecuali memodifikasi kode di `src/`.
 
 ## Batasan
 
