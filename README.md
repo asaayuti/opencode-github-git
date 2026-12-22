@@ -40,7 +40,7 @@ The **GitHub & Git** panel provides five sections in the top switcher in the ord
 - **Repository link & project version in footer**
   - Displays a quick link to the active workspace's GitHub repository (`owner/repo`) on the left and the active project's version on the right (detected from `package.json`, `plugin.toml`, `Cargo.toml`, `pyproject.toml`, or fallback to the latest Git tag) across all tabs.
 - **About page**
-  - The plugin version (`vX.Y.Z`), license, requirements, and repository/release/issue links live in **Settings → About → GitHub & Git** (also accessible from the info icon in the panel header).
+  - The plugin version (`vX.Y.Z`), license, requirements, and repository/release/issue links live in **Settings → About → GitHub & Git**.
 - **Event-driven auto-refresh (no polling)**
   - Watches `.git`, `.git/logs`, `.git/refs/heads`, `.git/refs/remotes`, and `Workspace.FileChanged` with a 300 ms debounce.
   - Commit and ref changes silently refresh **`Git Log`** and **`Status`** (for sections that have already been loaded).

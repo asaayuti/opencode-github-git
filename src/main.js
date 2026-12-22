@@ -86,7 +86,6 @@ module.exports = plugin.defineWindow((ctx) => {
   const { renderPanel, renderAboutPage } = createRenderer({
     ui,
     System,
-    Layout,
     search,
     commitEditor,
     changed,

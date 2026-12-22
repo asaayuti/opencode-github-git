@@ -41,7 +41,7 @@ const {
 } = require("./utils")
 const { classifyDiffLine } = require("./parsers")
 
-function createRenderer({ ui, System, Layout, search, commitEditor, changed, store, services, resolveDirectory, resetVisible }) {
+function createRenderer({ ui, System, search, commitEditor, changed, store, services, resolveDirectory, resetVisible }) {
   function renderRows(view, rows) {
     if (rows.length === 0) {
       return [ui.text(`No matching ${store.selectedTab} pull requests.`, { px: 10, py: 10 })]
@@ -1010,15 +1010,6 @@ function createRenderer({ ui, System, Layout, search, commitEditor, changed, sto
             ) {
               System.OpenExternal(headerGithubUrl)
             }
-          }),
-        }),
-        ui.iconButton({
-          key: "open-about",
-          icon: "info",
-          label: "About GitHub & Git",
-          variant: "ghost",
-          onPress: view.Handler(() => {
-            Layout?.OpenSettings?.("about")
           }),
         }),
       ]),

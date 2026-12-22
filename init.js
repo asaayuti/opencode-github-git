@@ -1855,7 +1855,7 @@
       } = __require("src/utils.js")
       const { classifyDiffLine } = __require("src/parsers.js")
 
-      function createRenderer({ ui, System, Layout, search, commitEditor, changed, store, services, resolveDirectory, resetVisible }) {
+      function createRenderer({ ui, System, search, commitEditor, changed, store, services, resolveDirectory, resetVisible }) {
         function renderRows(view, rows) {
           if (rows.length === 0) {
             return [ui.text(`No matching ${store.selectedTab} pull requests.`, { px: 10, py: 10 })]
@@ -2826,15 +2826,6 @@
                   }
                 }),
               }),
-              ui.iconButton({
-                key: "open-about",
-                icon: "info",
-                label: "About GitHub & Git",
-                variant: "ghost",
-                onPress: view.Handler(() => {
-                  Layout?.OpenSettings?.("about")
-                }),
-              }),
             ]),
             ui.row({
               w: "full",
@@ -3166,7 +3157,6 @@
         const { renderPanel, renderAboutPage } = createRenderer({
           ui,
           System,
-          Layout,
           search,
           commitEditor,
           changed,
