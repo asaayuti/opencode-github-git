@@ -945,7 +945,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
   ctx.AddPanel({
     id: "main",
-    title: "Pull Requests",
+    title: "GitHub & Git",
     description: "Your authored GitHub PRs and issues, plus local/remote git log",
     icon: "github",
     onFocus: (props) => {
@@ -967,13 +967,13 @@ module.exports = plugin.defineWindow((ctx) => {
       } else if (state.status === "idle") {
         task.spawn(refresh)
       }
-      return view.Memo("opencode-authored-prs", changed.Version(), () => renderPanel(view))
+      return view.Memo("opencode-github-git", changed.Version(), () => renderPanel(view))
     },
   })
 
   ctx.AddCommand({
     id: "open",
-    title: "Open Authored Pull Requests",
+    title: "Open GitHub & Git",
     run: () => Layout.OpenPanel("main"),
   })
 })

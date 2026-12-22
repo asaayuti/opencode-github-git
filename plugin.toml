@@ -1,5 +1,5 @@
-id = "opencode-authored-prs"
-name = "Authored Pull Requests"
+id = "opencode-github-git"
+name = "GitHub & Git"
 version = "1.0.0"
 contract = "1.21"
 entry = "init.js"
