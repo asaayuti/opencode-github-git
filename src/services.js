@@ -110,6 +110,8 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
     let hasPackageJson = false
     let projectVersion = ""
     let projectVersionSource = ""
+    let latestTag = ""
+    let commitsSinceTag = null
     if (Workspace?.ReadFileAsync && dir && dir === store.activeDir) {
       const reads = await Promise.all(
         PROJECT_MANIFEST_FILES.map(async (fileName) => {
@@ -140,13 +142,25 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
         }
       }
     }
-    if (!projectVersion && repoRoot) {
+    if (repoRoot && (!projectVersion || hasPluginToml)) {
       const tagRes = await runGit(repoRoot, ["describe", "--tags", "--abbrev=0"])
       if (tagRes.ok) {
         const tag = String(tagRes.stdout || "").trim().split(/\r?\n/)[0]
         if (tag) {
-          projectVersion = tag
-          projectVersionSource = "Git tag"
+          latestTag = tag
+          if (!projectVersion) {
+            projectVersion = tag
+            projectVersionSource = "Git tag"
+          }
+        }
+      }
+    }
+    if (repoRoot && hasPluginToml && latestTag) {
+      const countRes = await runGit(repoRoot, ["rev-list", "--count", `${latestTag}..HEAD`])
+      if (countRes.ok) {
+        const parsedCount = Number(String(countRes.stdout || "").trim())
+        if (Number.isInteger(parsedCount) && parsedCount >= 0) {
+          commitsSinceTag = parsedCount
         }
       }
     }
@@ -157,6 +171,8 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
       pluginId,
       pluginVersion,
       hasPackageJson,
+      latestTag,
+      commitsSinceTag,
     }
   }
 
@@ -198,6 +214,8 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
         pluginId: "",
         pluginVersion: "",
         hasPackageJson: false,
+        latestTag: "",
+        commitsSinceTag: null,
       }
       return
     }
@@ -217,6 +235,8 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
       pluginId: prev?.pluginId || "",
       pluginVersion: prev?.pluginVersion || "",
       hasPackageJson: Boolean(prev?.hasPackageJson),
+      latestTag: prev?.latestTag || "",
+      commitsSinceTag: prev?.commitsSinceTag ?? null,
     }
     task.spawn(async () => {
       try {
@@ -500,6 +520,9 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
         store.statusState = next
         statusInFlight = false
         syncRepoInfo(dir, next.githubRepoUrl)
+        if (store.repoInfo?.directory === dir && store.repoInfo?.hasPluginToml && !repoInFlight) {
+          refreshRepoInfo(dir, { force: true })
+        }
         if (store.expandedDiffKey) {
           const existing = findStatusEntryByKey(next, store.expandedDiffKey)
           if (existing) {
@@ -1192,6 +1215,13 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
     }
     if (!statusState.remoteName) {
       store.gitAction = { busy: false, kind: null, error: "No Git remote configured.", message: null }
+      changed.Fire()
+      return
+    }
+    const groups = statusState.groups || {}
+    const hasWorkingChanges = (groups.staged?.length || 0) + (groups.unstaged?.length || 0) + (groups.untracked?.length || 0) > 0
+    if (repoInfo.latestTag && repoInfo.commitsSinceTag === 0 && !hasWorkingChanges) {
+      store.gitAction = { busy: false, kind: null, error: `No changes since ${repoInfo.latestTag}.`, message: null }
       changed.Fire()
       return
     }

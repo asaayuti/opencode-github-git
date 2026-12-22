@@ -92,6 +92,8 @@ function createEmptyRepoInfo(directory) {
     pluginId: "",
     pluginVersion: "",
     hasPackageJson: false,
+    latestTag: "",
+    commitsSinceTag: null,
   }
 }
 

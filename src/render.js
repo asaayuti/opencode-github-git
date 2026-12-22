@@ -420,6 +420,9 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
     const nextReleaseVersion = showRelease
       ? bumpPatchVersion(activeRepoInfo.pluginVersion || activeRepoInfo.projectVersion)
       : ""
+    const hasChangesSinceTag = showRelease
+      ? (!activeRepoInfo.latestTag || activeRepoInfo.commitsSinceTag === null || activeRepoInfo.commitsSinceTag > 0 || totalChanges > 0)
+      : false
     const canRelease = showRelease &&
       !busy &&
       conflictsCount === 0 &&
@@ -427,7 +430,8 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
       !statusState.detached &&
       Boolean(statusState.branch) &&
       Boolean(statusState.remoteName) &&
-      Boolean(nextReleaseVersion)
+      Boolean(nextReleaseVersion) &&
+      hasChangesSinceTag
     const releaseHelp = conflictsCount > 0
       ? "Resolve conflicts before releasing"
       : statusState.initial
@@ -438,7 +442,9 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
             ? "No Git remote configured"
             : !nextReleaseVersion
               ? "Could not compute next patch version"
-              : `Send release prompt for v${nextReleaseVersion} (bump, commit, push, CI, release, update)`
+              : !hasChangesSinceTag
+                ? `No changes since ${activeRepoInfo.latestTag}`
+                : `Send release prompt for v${nextReleaseVersion} (bump, commit, push, CI, release, update)`
     const pushLabel = isSendingPush
       ? "Sending…"
       : aheadCount > 0
