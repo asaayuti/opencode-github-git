@@ -12,6 +12,10 @@ Plugin **OpenCode Desktop** untuk melihat riwayat commit Git (lokal & remote), m
 opencode plugin add github:asaayuti/opencode-github-git
 ```
 
+<p align="center">
+  <img src="assets/demo.gif" alt="Demo panel GitHub & Git di OpenCode Desktop (Git Log, Status, Issues, PR, Actions, Releases)" width="420" />
+</p>
+
 ## Fitur
 
 Panel **GitHub & Git** memiliki enam section pada switcher atas dengan urutan **`Git Log | Status | Issues | PR | Actions | Releases`** (saat panel pertama dibuka, section aktif default adalah **`Git Log`**):

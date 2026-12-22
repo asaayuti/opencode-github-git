@@ -12,6 +12,10 @@ An **OpenCode Desktop** plugin for viewing local and remote Git logs, managing w
 opencode plugin add github:asaayuti/opencode-github-git
 ```
 
+<p align="center">
+  <img src="assets/demo.gif" alt="GitHub & Git OpenCode Desktop panel demo (Git Log, Status, Issues, PR, Actions, Releases)" width="420" />
+</p>
+
 ## Features
 
 The **GitHub & Git** panel provides six sections in the top switcher in the order **`Git Log | Status | Issues | PR | Actions | Releases`** (the default active section when the panel first opens is **`Git Log`**):
