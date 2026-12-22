@@ -6,7 +6,7 @@
 [![CI](https://github.com/asaayuti/opencode-github-git/actions/workflows/ci.yml/badge.svg)](https://github.com/asaayuti/opencode-github-git/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/asaayuti/opencode-github-git)](LICENSE)
 
-Plugin **OpenCode Desktop** untuk melihat riwayat commit Git (lokal & remote), memeriksa status perubahan workspace lengkap dengan pratinjau diff inline, serta menelusuri Issues, Pull Requests, dan GitHub Actions dalam satu panel.
+Plugin **OpenCode Desktop** untuk melihat riwayat commit Git (lokal & remote), mengelola status workspace (pratinjau diff inline, stage/unstage, discard, serta prompt commit/push/release ke sesi OpenCode), dan menelusuri Issues, Pull Requests, GitHub Actions, serta Releases dalam satu panel.
 
 ```bash
 opencode plugin add github:asaayuti/opencode-github-git
