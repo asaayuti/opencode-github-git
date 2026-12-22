@@ -7,6 +7,7 @@ const {
   createEmptyRepoInfo,
   createEmptyActionsState,
   createEmptyReleasesState,
+  createEmptyBranchesState,
 } = require("./utils")
 const { createDataServices } = require("./services")
 const { createGitWatcher } = require("./watchers")
@@ -37,15 +38,18 @@ module.exports = plugin.defineWindow((ctx) => {
 
   const changed = ctx.CreateSignal()
   const search = ctx.CreateEditor("")
+  const branchInput = ctx.CreateEditor("")
   const store = {
     state: { status: "idle" },
     issueState: { status: "idle" },
     statusState: createEmptyStatusState(""),
     gitState: createEmptyGitState(""),
+    branchesState: createEmptyBranchesState(""),
     actionsState: createEmptyActionsState(""),
     releasesState: createEmptyReleasesState(""),
     repoInfo: createEmptyRepoInfo(""),
     gitAction: { busy: false, kind: null, error: null, message: null },
+    branchAction: { busy: false, error: null, message: null },
     expandedDiffKey: null,
     diffState: { key: null, status: "idle" },
     expandedReleaseTag: null,
@@ -55,6 +59,7 @@ module.exports = plugin.defineWindow((ctx) => {
     issueScope: "open",
     statusScope: "all",
     gitScope: "local",
+    branchesScope: "all",
     actionsScope: "all",
     releasesScope: "all",
     sortBy: "updatedAt",
@@ -88,6 +93,7 @@ module.exports = plugin.defineWindow((ctx) => {
     Server,
     Layout,
     Dialog,
+    branchInput,
     store,
     changed,
     resolveDirectory,
@@ -102,6 +108,7 @@ module.exports = plugin.defineWindow((ctx) => {
     ui,
     System,
     search,
+    branchInput,
     changed,
     store,
     services,
@@ -117,11 +124,13 @@ module.exports = plugin.defineWindow((ctx) => {
     watcher.resetPending()
     watcher.setup(nextDir)
     store.gitState = createEmptyGitState(nextDir)
+    store.branchesState = createEmptyBranchesState(nextDir)
     store.statusState = createEmptyStatusState(nextDir)
     store.actionsState = createEmptyActionsState(nextDir)
     store.releasesState = createEmptyReleasesState(nextDir)
     store.repoInfo = createEmptyRepoInfo(nextDir)
     store.gitAction = { busy: false, kind: null, error: null, message: null }
+    store.branchAction = { busy: false, error: null, message: null }
     store.expandedDiffKey = null
     store.diffState = { key: null, status: "idle" }
     store.expandedReleaseTag = null
@@ -129,6 +138,9 @@ module.exports = plugin.defineWindow((ctx) => {
     if (store.activeSection === "git") {
       store.visible = PAGE_SIZE
       task.spawn(() => services.refreshGit(nextDir))
+    } else if (store.activeSection === "branches") {
+      store.visible = PAGE_SIZE
+      task.spawn(() => services.refreshBranches(nextDir))
     } else if (store.activeSection === "status") {
       store.visible = PAGE_SIZE
       task.spawn(() => services.refreshStatus(nextDir))
@@ -143,6 +155,7 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   search.Changed.Connect(resetVisible)
+  branchInput.Changed.Connect(() => changed.Fire())
 
   const routedConn = Sessions?.RoutedChanged?.Connect?.((session) => {
     const didChange = syncDirectory(session?.directory)
@@ -164,6 +177,11 @@ module.exports = plugin.defineWindow((ctx) => {
       if (store.gitState.status === "idle") {
         if (asyncSpawn) task.spawn(() => services.refreshGit(store.activeDir))
         else services.refreshGit(store.activeDir)
+      }
+    } else if (store.activeSection === "branches") {
+      if (store.branchesState.status === "idle") {
+        if (asyncSpawn) task.spawn(() => services.refreshBranches(store.activeDir))
+        else services.refreshBranches(store.activeDir)
       }
     } else if (store.activeSection === "actions") {
       if (store.actionsState.status === "idle") {
@@ -200,7 +218,7 @@ module.exports = plugin.defineWindow((ctx) => {
   ctx.AddPanel({
     id: "main",
     title: "GitHub & Git",
-    description: "Your authored GitHub PRs and issues, GitHub Actions runs, Releases, plus git status and local/remote git log",
+    description: "Your authored GitHub PRs and issues, GitHub Actions runs, Releases, git branches, git status, and local/remote git log",
     icon: "github",
     onFocus: (props) => {
       syncDirectory(props?.directory)

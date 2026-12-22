@@ -1,9 +1,9 @@
 id = "opencode-github-git"
 name = "GitHub & Git"
-version = "1.1.0"
+version = "1.2.0"
 contract = "1.21"
 entry = "init.js"
-description = "Inspect local/remote git logs, manage git status with inline diffs and commit/push/release prompts, and browse your authored GitHub issues and PRs, Actions runs, and Releases."
+description = "Inspect local/remote git logs, manage branches (switch/create/delete) and git status (inline diffs, stage/discard, commit/push/release prompts), and browse authored GitHub issues, PRs, Actions runs, and Releases."
 capabilities = ["process", "server-write"]
 authors = ["Ahmad Sayuti"]
 homepage = "https://github.com/asaayuti/opencode-github-git"

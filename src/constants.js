@@ -3,6 +3,7 @@ const SEARCH_LIMIT = 1000
 const ACTIONS_LIMIT = 50
 const RELEASES_LIMIT = 50
 const GIT_LOG_LIMIT = 200
+const BRANCHES_LIMIT = 200
 const MAX_RELEASE_NOTES_CHARS = 8000
 const PLUGIN_VERSION = typeof __OPENCODE_PLUGIN_VERSION__ === "string"
   ? __OPENCODE_PLUGIN_VERSION__
@@ -24,6 +25,7 @@ const ISSUES_SEARCH_URL = "https://github.com/issues/created"
 const GIT_FIELD_SEP = "\x1f"
 const GIT_RECORD_SEP = "\x1e"
 const GIT_LOG_FORMAT = `%H${GIT_FIELD_SEP}%h${GIT_FIELD_SEP}%s${GIT_FIELD_SEP}%an${GIT_FIELD_SEP}%aI${GIT_FIELD_SEP}%D${GIT_RECORD_SEP}`
+const GIT_BRANCH_FORMAT = `%(HEAD)${GIT_FIELD_SEP}%(refname)${GIT_FIELD_SEP}%(refname:short)${GIT_FIELD_SEP}%(objectname:short)${GIT_FIELD_SEP}%(upstream:short)${GIT_FIELD_SEP}%(upstream:track)${GIT_FIELD_SEP}%(committerdate:iso-strict)${GIT_FIELD_SEP}%(contents:subject)${GIT_FIELD_SEP}%(symref)${GIT_RECORD_SEP}`
 const GIT_ENV = { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }
 const SECTIONS = [
   { id: "git", label: "Git Log" },
@@ -32,6 +34,12 @@ const SECTIONS = [
   { id: "prs", label: "PR" },
   { id: "actions", label: "Actions" },
   { id: "releases", label: "Releases" },
+  { id: "branches", label: "Branches" },
+]
+const BRANCHES_SCOPES = [
+  { id: "all", label: "All" },
+  { id: "local", label: "Local" },
+  { id: "remote", label: "Remote" },
 ]
 const RELEASES_SCOPES = [
   { id: "all", label: "All" },
@@ -154,6 +162,7 @@ module.exports = {
   ACTIONS_LIMIT,
   RELEASES_LIMIT,
   GIT_LOG_LIMIT,
+  BRANCHES_LIMIT,
   MAX_DIFF_LINES,
   MAX_DIFF_LINE_LENGTH,
   MAX_RELEASE_NOTES_CHARS,
@@ -163,10 +172,12 @@ module.exports = {
   GIT_FIELD_SEP,
   GIT_RECORD_SEP,
   GIT_LOG_FORMAT,
+  GIT_BRANCH_FORMAT,
   GIT_ENV,
   SECTIONS,
   ACTIONS_SCOPES,
   RELEASES_SCOPES,
+  BRANCHES_SCOPES,
   STATE_TABS,
   PR_STATE_TABS,
   STATUS_SCOPES,

@@ -125,6 +125,35 @@ function createEmptyReleasesState(directory) {
   }
 }
 
+function createEmptyBranchesState(directory) {
+  return {
+    status: "idle",
+    directory: directory || "",
+    githubRepoUrl: null,
+    fetching: false,
+    fetchError: null,
+  }
+}
+
+function formatBranchTrack(track) {
+  if (!track) return ""
+  if (track.gone) return "Upstream gone"
+  const parts = []
+  if (track.ahead > 0) parts.push(`↑${track.ahead}`)
+  if (track.behind > 0) parts.push(`↓${track.behind}`)
+  return parts.length === 0 ? "In sync" : parts.join(" ")
+}
+
+function isValidBranchName(rawName) {
+  const name = String(rawName || "").trim()
+  if (!name || name.length > 200) return false
+  if (name.startsWith("-") || name.startsWith("/") || name.endsWith("/") || name.endsWith(".")) return false
+  if (name.endsWith(".lock") || name.includes("/.")) return false
+  if (name.includes("..") || name.includes("@{") || name.includes("//")) return false
+  if (/[\s\\~^:?*[\]\x00-\x1f\x7f]/.test(name)) return false
+  return true
+}
+
 function getActionRunMeta(run) {
   const status = String(run?.status || "").toLowerCase()
   const conclusion = String(run?.conclusion || "").toLowerCase()
@@ -164,6 +193,9 @@ module.exports = {
   createEmptyRepoInfo,
   createEmptyActionsState,
   createEmptyReleasesState,
+  createEmptyBranchesState,
+  formatBranchTrack,
+  isValidBranchName,
   formatGithubRepoSlug,
   formatVersionLabel,
   bumpPatchVersion,

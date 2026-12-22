@@ -9,6 +9,7 @@ function createGitWatcher({ Workspace, App, store, services }) {
   let watchDebounceTimer = null
   let pendingStatusRefresh = false
   let pendingGitRefresh = false
+  let pendingBranchesRefresh = false
 
   function clearDebounce() {
     if (watchDebounceTimer !== null) {
@@ -20,6 +21,7 @@ function createGitWatcher({ Workspace, App, store, services }) {
   function resetPending() {
     pendingStatusRefresh = false
     pendingGitRefresh = false
+    pendingBranchesRefresh = false
     clearDebounce()
   }
 
@@ -43,20 +45,26 @@ function createGitWatcher({ Workspace, App, store, services }) {
     if (!windowVisible) return
     const doStatus = pendingStatusRefresh
     const doGit = pendingGitRefresh
+    const doBranches = pendingBranchesRefresh
     pendingStatusRefresh = false
     pendingGitRefresh = false
+    pendingBranchesRefresh = false
     if (doStatus && store.statusState.status !== "idle") {
       services.refreshStatus(store.activeDir, { silent: true })
     }
     if (doGit && store.gitState.status !== "idle") {
       services.refreshGit(store.activeDir, { silent: true })
     }
+    if (doBranches && store.branchesState.status !== "idle") {
+      services.refreshBranches(store.activeDir, { silent: true })
+    }
   }
 
   function scheduleRefresh(effect) {
     if (effect.status && store.statusState.status !== "idle") pendingStatusRefresh = true
     if (effect.git && store.gitState.status !== "idle") pendingGitRefresh = true
-    if (!pendingStatusRefresh && !pendingGitRefresh) return
+    if (effect.git && store.branchesState.status !== "idle") pendingBranchesRefresh = true
+    if (!pendingStatusRefresh && !pendingGitRefresh && !pendingBranchesRefresh) return
     if (!windowVisible) return
     clearDebounce()
     watchDebounceTimer = setTimeout(() => {

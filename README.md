@@ -6,7 +6,7 @@
 [![CI](https://github.com/asaayuti/opencode-github-git/actions/workflows/ci.yml/badge.svg)](https://github.com/asaayuti/opencode-github-git/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/asaayuti/opencode-github-git)](LICENSE)
 
-An **OpenCode Desktop** plugin for viewing local and remote Git logs, managing workspace status (inline diff previews, stage/unstage, discard, and AI-driven commit/push/release prompts), and browsing Issues, Pull Requests, GitHub Actions, and Releases in a single panel.
+An **OpenCode Desktop** plugin for viewing local and remote Git logs, managing branches (switch, create, delete) and workspace status (inline diff previews, stage/unstage, discard, and AI-driven commit/push/release prompts), and browsing Issues, Pull Requests, GitHub Actions, and Releases in a single panel.
 
 ```bash
 opencode plugin add github:asaayuti/opencode-github-git
@@ -18,7 +18,7 @@ opencode plugin add github:asaayuti/opencode-github-git
 
 ## Features
 
-The **GitHub & Git** panel provides six sections in the top switcher in the order **`Git Log | Status | Issues | PR | Actions | Releases`** (the default active section when the panel first opens is **`Git Log`**):
+The **GitHub & Git** panel provides seven sections in the top switcher in the order **`Git Log | Status | Issues | PR | Actions | Releases | Branches`** (the default active section when the panel first opens is **`Git Log`**):
 
 - **Git Log**
   - Displays up to 200 recent commits for both **`Local`** and **`Remote`** scopes.
@@ -45,13 +45,17 @@ The **GitHub & Git** panel provides six sections in the top switcher in the orde
   - Lists up to 50 recent releases for the active GitHub repository via `gh release list --repo <owner/repo>`.
   - **`All`**, **`Latest`**, **`Draft`**, and **`Prerelease`** filter sub-tabs, badges, and search by tag, name, or status.
   - Click any release row to toggle inline release notes preview (`gh release view`) with an **`Open on GitHub`** button.
+- **Branches**
+  - Lists up to 200 local and 200 remote Git branches via `git for-each-ref`, excluding symbolic `*/HEAD` refs.
+  - **`All`**, **`Local`**, and **`Remote`** filter sub-tabs, **`Current`** / **`Remote`** badges, upstream & ahead/behind tracking status, last commit summary, search, and manual **`Fetch`** (`git fetch --prune`).
+  - Supports **Switch / Checkout** (creating a local tracking branch for remote branches), **Create** a new branch from `HEAD` (with validation), and **Delete** local branches via destructive confirmation (`git branch -d`, prompting a second confirmation before force deleting unmerged branches with `-D`).
 - **Repository link & project version in footer**
   - Displays a quick link to the active workspace's GitHub repository (`owner/repo`) on the left and the active project's version on the right (detected from `package.json`, `plugin.toml`, `Cargo.toml`, `pyproject.toml`, or fallback to the latest Git tag) across all tabs.
 - **About page**
   - The plugin version (`vX.Y.Z`), license, requirements, and repository/release/issue links live in **Settings → About → GitHub & Git**.
 - **Event-driven auto-refresh (no polling)**
   - Watches `.git`, `.git/logs`, `.git/refs/heads`, `.git/refs/remotes`, and `Workspace.FileChanged` with a 300 ms debounce.
-  - Commit and ref changes silently refresh **`Git Log`** and **`Status`** (for sections that have already been loaded).
+  - Commit and ref changes silently refresh **`Git Log`**, **`Status`**, and **`Branches`** (for sections that have already been loaded).
   - Workspace file edits and `.git/index` changes silently refresh **`Status`** only (including any currently expanded diff).
   - Ignores noise files (`*.lock`, `objects/`, `COMMIT_EDITMSG`).
   - Queues refreshes while the window is hidden (`App.VisibilityChanged`) and flushes them as soon as it becomes visible again.

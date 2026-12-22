@@ -6,7 +6,7 @@
 [![CI](https://github.com/asaayuti/opencode-github-git/actions/workflows/ci.yml/badge.svg)](https://github.com/asaayuti/opencode-github-git/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/asaayuti/opencode-github-git)](LICENSE)
 
-Plugin **OpenCode Desktop** untuk melihat riwayat commit Git (lokal & remote), mengelola status workspace (pratinjau diff inline, stage/unstage, discard, serta prompt commit/push/release ke sesi OpenCode), dan menelusuri Issues, Pull Requests, GitHub Actions, serta Releases dalam satu panel.
+Plugin **OpenCode Desktop** untuk melihat riwayat commit Git (lokal & remote), mengelola branch (switch, create, delete) dan status workspace (pratinjau diff inline, stage/unstage, discard, serta prompt commit/push/release ke sesi OpenCode), serta menelusuri Issues, Pull Requests, GitHub Actions, dan Releases dalam satu panel.
 
 ```bash
 opencode plugin add github:asaayuti/opencode-github-git
@@ -18,7 +18,7 @@ opencode plugin add github:asaayuti/opencode-github-git
 
 ## Fitur
 
-Panel **GitHub & Git** memiliki enam section pada switcher atas dengan urutan **`Git Log | Status | Issues | PR | Actions | Releases`** (saat panel pertama dibuka, section aktif default adalah **`Git Log`**):
+Panel **GitHub & Git** memiliki tujuh section pada switcher atas dengan urutan **`Git Log | Status | Issues | PR | Actions | Releases | Branches`** (saat panel pertama dibuka, section aktif default adalah **`Git Log`**):
 
 - **Git Log**
   - Menampilkan hingga 200 commit terbaru untuk scope **`Local`** dan **`Remote`**.
@@ -45,13 +45,17 @@ Panel **GitHub & Git** memiliki enam section pada switcher atas dengan urutan **
   - Memuat hingga 50 rilis terbaru dari repository GitHub workspace aktif lewat `gh release list --repo <owner/repo>`.
   - Sub-tab filter **`All`**, **`Latest`**, **`Draft`**, dan **`Prerelease`**, chip badge status, serta pencarian berdasarkan tag, nama, atau status.
   - Klik baris rilis untuk membuka/menutup pratinjau *release notes* inline (`gh release view`) lengkap dengan tombol **`Open on GitHub`**.
+- **Branches**
+  - Memuat hingga 200 branch lokal dan 200 branch remote via `git for-each-ref`, tanpa menyertakan ref simbolik `*/HEAD`.
+  - Sub-tab filter **`All`**, **`Local`**, dan **`Remote`**, badge **`Current`** / **`Remote`**, status upstream & ahead/behind, ringkasan commit terakhir, pencarian, serta tombol **`Fetch`** manual (`git fetch --prune`).
+  - Mendukung **Switch / Checkout** (otomatis membuat branch lokal *tracking* untuk branch remote), **Create** branch baru dari `HEAD` (dengan validasi nama), dan **Delete** branch lokal dengan konfirmasi destruktif (`git branch -d`, serta konfirmasi kedua sebelum force delete `-D` untuk branch yang belum ter-merge).
 - **Tautan repository & versi proyek di footer**
   - Menampilkan tautan cepat ke repository GitHub workspace aktif (`owner/repo`) di kiri dan versi proyek aktif di kanan (dideteksi dari `package.json`, `plugin.toml`, `Cargo.toml`, `pyproject.toml`, atau fallback ke tag Git terbaru) pada semua tab.
 - **Halaman About**
   - Versi plugin (`vX.Y.Z`), lisensi, prasyarat, serta tautan repository/releases/issues tersedia di **Settings → About → GitHub & Git**.
 - **Auto-refresh berbasis event (bukan polling)**
   - Memantau `.git`, `.git/logs`, `.git/refs/heads`, `.git/refs/remotes`, dan `Workspace.FileChanged` dengan debounce 300 ms.
-  - Perubahan commit/ref otomatis me-refresh **`Git Log`** dan **`Status`** secara *silent* (untuk section yang sudah pernah dimuat).
+  - Perubahan commit/ref otomatis me-refresh **`Git Log`**, **`Status`**, dan **`Branches`** secara *silent* (untuk section yang sudah pernah dimuat).
   - Perubahan file workspace atau `.git/index` otomatis me-refresh **`Status`** saja (termasuk diff yang sedang terbuka).
   - Mengabaikan file *noise* (`*.lock`, `objects/`, `COMMIT_EDITMSG`).
   - Mengantrekan refresh saat jendela disembunyikan (`App.VisibilityChanged`) dan langsung menjalankannya saat tampil kembali.

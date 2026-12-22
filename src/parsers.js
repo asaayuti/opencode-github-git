@@ -278,6 +278,78 @@ function parsePluginTomlMeta(text) {
   return { id, version }
 }
 
+function parseUpstreamTrack(rawTrack) {
+  const text = String(rawTrack || "").trim()
+  if (!text) return null
+  if (/\[gone\]/i.test(text)) return { ahead: 0, behind: 0, gone: true }
+  const aheadMatch = text.match(/ahead\s+(\d+)/i)
+  const behindMatch = text.match(/behind\s+(\d+)/i)
+  if (!aheadMatch && !behindMatch) return null
+  return {
+    ahead: aheadMatch ? Number(aheadMatch[1]) : 0,
+    behind: behindMatch ? Number(behindMatch[1]) : 0,
+    gone: false,
+  }
+}
+
+function parseGitBranches(output, remoteNames) {
+  const text = String(output || "")
+  const local = []
+  const remote = []
+  const knownRemotes = Array.isArray(remoteNames)
+    ? remoteNames.slice().sort((a, b) => b.length - a.length)
+    : []
+  let currentBranch = ""
+  if (text.trim()) {
+    for (const record of text.split(GIT_RECORD_SEP)) {
+      const trimmed = record.replace(/^\r?\n+/, "")
+      if (!trimmed) continue
+      const [headMark, refname, shortName, hash, upstream, trackRaw, date, subject, symref] =
+        trimmed.split(GIT_FIELD_SEP)
+      if (!refname || !shortName) continue
+      if (symref && symref.trim()) continue
+      const isLocal = refname.startsWith("refs/heads/")
+      const isRemote = refname.startsWith("refs/remotes/")
+      if (!isLocal && !isRemote) continue
+      if (isRemote && shortName.endsWith("/HEAD")) continue
+      const isCurrent = isLocal && headMark.trim() === "*"
+      if (isCurrent) currentBranch = shortName.trim()
+      let remoteName = ""
+      let shortRemoteBranch = ""
+      if (isRemote) {
+        const matchedRemote = knownRemotes.find((r) => shortName.startsWith(`${r}/`))
+        if (matchedRemote) {
+          remoteName = matchedRemote
+          shortRemoteBranch = shortName.slice(matchedRemote.length + 1)
+        } else {
+          const slashIdx = shortName.indexOf("/")
+          if (slashIdx > 0) {
+            remoteName = shortName.slice(0, slashIdx)
+            shortRemoteBranch = shortName.slice(slashIdx + 1)
+          }
+        }
+      }
+      const entry = {
+        refname: refname.trim(),
+        name: shortName.trim(),
+        scope: isLocal ? "local" : "remote",
+        remoteName,
+        shortRemoteBranch,
+        isCurrent,
+        hash: (hash || "").trim(),
+        upstream: (upstream || "").trim(),
+        track: parseUpstreamTrack(trackRaw),
+        date: (date || "").trim(),
+        subject: (subject || "").trim(),
+      }
+      if (isLocal) local.push(entry)
+      else remote.push(entry)
+    }
+  }
+  local.sort((a, b) => (a.isCurrent === b.isCurrent ? 0 : a.isCurrent ? -1 : 1))
+  return { local, remote, currentBranch }
+}
+
 module.exports = {
   normalizeWatchPath,
   classifyGitInnerPath,
@@ -289,4 +361,6 @@ module.exports = {
   parseDiffPreview,
   parseProjectVersion,
   parsePluginTomlMeta,
+  parseUpstreamTrack,
+  parseGitBranches,
 }
