@@ -36,8 +36,10 @@ The **GitHub & Git** panel provides five sections in the top switcher in the ord
   - Lists up to 50 recent workflow runs for the active GitHub repository via `gh run list --repo <owner/repo>`.
   - **`All`**, **`Failed`**, **`Running`**, and **`Success`** filter sub-tabs, plus search by workflow, title, branch, event, SHA, or status.
   - Click any run row to open the workflow run on GitHub.
-- **Repository link in footer**
-  - Displays a quick link to the active workspace's GitHub repository (`owner/repo`) at the bottom of the panel across all tabs when the remote points to `github.com`.
+- **Repository link & project version in footer**
+  - Displays a quick link to the active workspace's GitHub repository (`owner/repo`) on the left and the active project's version on the right (detected from `package.json`, `plugin.toml`, `Cargo.toml`, `pyproject.toml`, or fallback to the latest Git tag) across all tabs.
+- **About page**
+  - The plugin version (`vX.Y.Z`), license, requirements, and repository/release/issue links live in **Settings → About → GitHub & Git** (also accessible from the info icon in the panel header).
 - **Event-driven auto-refresh (no polling)**
   - Watches `.git`, `.git/logs`, `.git/refs/heads`, `.git/refs/remotes`, and `Workspace.FileChanged` with a 300 ms debounce.
   - Commit and ref changes silently refresh **`Git Log`** and **`Status`** (for sections that have already been loaded).

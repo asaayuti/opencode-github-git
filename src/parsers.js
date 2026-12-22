@@ -211,6 +211,49 @@ function parseDiffPreview(output) {
   return { lines, truncated, binary: false }
 }
 
+function normalizeProjectVersion(raw) {
+  const value = String(raw || "").trim()
+  if (!value || value.length > 64) return ""
+  return /^[\w.+-]+$/.test(value) ? value : ""
+}
+
+function parseTomlSectionVersion(text, allowedSections) {
+  let section = ""
+  const lines = String(text || "").split(/\r?\n/)
+  for (const rawLine of lines) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith("#")) continue
+    const tableMatch = line.match(/^\[([^\]]+)\]$/)
+    if (tableMatch) {
+      section = tableMatch[1].trim()
+      continue
+    }
+    if (!allowedSections.includes(section)) continue
+    const verMatch = line.match(/^version\s*=\s*["']([^"']+)["'](?:\s*#.*)?$/)
+    if (verMatch) {
+      const normalized = normalizeProjectVersion(verMatch[1])
+      if (normalized) return normalized
+    }
+  }
+  return ""
+}
+
+function parseProjectVersion(fileName, text) {
+  if (!text) return ""
+  if (fileName === "package.json") {
+    try {
+      const pkg = JSON.parse(text)
+      return typeof pkg?.version === "string" ? normalizeProjectVersion(pkg.version) : ""
+    } catch {
+      return ""
+    }
+  }
+  if (fileName === "plugin.toml") return parseTomlSectionVersion(text, [""])
+  if (fileName === "Cargo.toml") return parseTomlSectionVersion(text, ["package"])
+  if (fileName === "pyproject.toml") return parseTomlSectionVersion(text, ["project", "tool.poetry"])
+  return ""
+}
+
 module.exports = {
   normalizeWatchPath,
   classifyGitInnerPath,
@@ -220,4 +263,5 @@ module.exports = {
   parseGitStatus,
   classifyDiffLine,
   parseDiffPreview,
+  parseProjectVersion,
 }

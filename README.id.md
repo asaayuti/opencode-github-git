@@ -36,8 +36,10 @@ Panel **GitHub & Git** memiliki lima section pada switcher atas dengan urutan **
   - Memuat hingga 50 workflow run terbaru dari repository GitHub workspace aktif lewat `gh run list --repo <owner/repo>`.
   - Sub-tab filter **`All`**, **`Failed`**, **`Running`**, dan **`Success`**, serta pencarian berdasarkan workflow, judul, branch, event, SHA, atau status.
   - Klik baris run untuk membuka halaman run di GitHub.
-- **Tautan repository di footer**
-  - Menampilkan tautan cepat ke repository GitHub workspace aktif (`owner/repo`) di bagian bawah panel pada semua tab bila remote mengarah ke `github.com`.
+- **Tautan repository & versi proyek di footer**
+  - Menampilkan tautan cepat ke repository GitHub workspace aktif (`owner/repo`) di kiri dan versi proyek aktif di kanan (dideteksi dari `package.json`, `plugin.toml`, `Cargo.toml`, `pyproject.toml`, atau fallback ke tag Git terbaru) pada semua tab.
+- **Halaman About**
+  - Versi plugin (`vX.Y.Z`), lisensi, prasyarat, serta tautan repository/releases/issues tersedia di **Settings → About → GitHub & Git** (bisa juga dibuka lewat ikon info di header panel).
 - **Auto-refresh berbasis event (bukan polling)**
   - Memantau `.git`, `.git/logs`, `.git/refs/heads`, `.git/refs/remotes`, dan `Workspace.FileChanged` dengan debounce 300 ms.
   - Perubahan commit/ref otomatis me-refresh **`Git Log`** dan **`Status`** secara *silent* (untuk section yang sudah pernah dimuat).

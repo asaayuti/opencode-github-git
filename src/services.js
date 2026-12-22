@@ -5,6 +5,7 @@ const {
   GIT_LOG_LIMIT,
   GIT_LOG_FORMAT,
   GIT_ENV,
+  PROJECT_MANIFEST_FILES,
 } = require("./constants")
 const {
   parseGithubRepoUrl,
@@ -19,9 +20,10 @@ const {
   parseGitLog,
   parseGitStatus,
   parseDiffPreview,
+  parseProjectVersion,
 } = require("./parsers")
 
-function createDataServices({ Process, store, changed, resolveDirectory }) {
+function createDataServices({ Process, Workspace, store, changed, resolveDirectory }) {
   let prReqId = 0
   let issuesReqId = 0
   let statusReqId = 0
@@ -60,12 +62,23 @@ function createDataServices({ Process, store, changed, resolveDirectory }) {
 
   function syncRepoInfo(dir, githubRepoUrl) {
     if (dir !== store.activeDir) return
-    repoReqId += 1
-    repoInFlight = false
+    const prev = store.repoInfo?.directory === dir ? store.repoInfo : null
+    if (prev?.versionLoaded) {
+      store.repoInfo = {
+        ...prev,
+        status: "ready",
+        directory: dir,
+        githubRepoUrl: githubRepoUrl || null,
+      }
+      return
+    }
     store.repoInfo = {
-      status: "ready",
+      status: prev?.status || "idle",
       directory: dir,
       githubRepoUrl: githubRepoUrl || null,
+      versionLoaded: false,
+      projectVersion: prev?.projectVersion || "",
+      projectVersionSource: prev?.projectVersionSource || "",
     }
   }
 
@@ -88,29 +101,84 @@ function createDataServices({ Process, store, changed, resolveDirectory }) {
     return remoteUrlRes.ok ? parseGithubRepoUrl(remoteUrlRes.stdout) : null
   }
 
-  async function loadRepoInfo(dir) {
-    const topResult = await runGit(dir, ["rev-parse", "--show-toplevel"])
-    if (!topResult.ok) return { status: "ready", directory: dir, githubRepoUrl: null }
-    const repoRoot = topResult.stdout.trim() || dir
-    const upstreamRes = await runGit(repoRoot, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
-    const upstream = upstreamRes.ok ? upstreamRes.stdout.trim() : ""
-    const githubRepoUrl = await resolveRemoteGithubUrl(repoRoot, upstream)
-    return { status: "ready", directory: dir, githubRepoUrl }
+  async function loadProjectVersion(dir, repoRoot) {
+    if (Workspace?.ReadFileAsync && dir && dir === store.activeDir) {
+      const reads = await Promise.all(
+        PROJECT_MANIFEST_FILES.map(async (fileName) => {
+          try {
+            const res = await Workspace.ReadFileAsync(fileName)
+            return { fileName, text: typeof res?.text === "string" ? res.text : "" }
+          } catch {
+            return { fileName, text: "" }
+          }
+        }),
+      )
+      for (const { fileName, text } of reads) {
+        const version = parseProjectVersion(fileName, text)
+        if (version) return { projectVersion: version, projectVersionSource: fileName }
+      }
+    }
+    if (repoRoot) {
+      const tagRes = await runGit(repoRoot, ["describe", "--tags", "--abbrev=0"])
+      if (tagRes.ok) {
+        const tag = String(tagRes.stdout || "").trim().split(/\r?\n/)[0]
+        if (tag) return { projectVersion: tag, projectVersionSource: "Git tag" }
+      }
+    }
+    return { projectVersion: "", projectVersionSource: "" }
   }
 
-  function refreshRepoInfo(targetDir) {
+  async function loadRepoInfo(dir) {
+    const topResult = await runGit(dir, ["rev-parse", "--show-toplevel"])
+    const repoRoot = topResult.ok ? (topResult.stdout.trim() || dir) : ""
+    const [githubRepoUrl, versionInfo] = await Promise.all([
+      (async () => {
+        if (!repoRoot) return null
+        const upstreamRes = await runGit(repoRoot, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+        const upstream = upstreamRes.ok ? upstreamRes.stdout.trim() : ""
+        return resolveRemoteGithubUrl(repoRoot, upstream)
+      })(),
+      loadProjectVersion(dir, repoRoot),
+    ])
+    return {
+      status: "ready",
+      directory: dir,
+      githubRepoUrl,
+      versionLoaded: true,
+      projectVersion: versionInfo.projectVersion,
+      projectVersionSource: versionInfo.projectVersionSource,
+    }
+  }
+
+  function refreshRepoInfo(targetDir, options) {
+    const force = Boolean(options?.force)
     const dir = resolveDirectory(targetDir)
     if (!dir) {
       repoReqId += 1
       repoInFlight = false
-      store.repoInfo = { status: "ready", directory: "", githubRepoUrl: null }
+      store.repoInfo = {
+        status: "ready",
+        directory: "",
+        githubRepoUrl: null,
+        versionLoaded: true,
+        projectVersion: "",
+        projectVersionSource: "",
+      }
       return
     }
-    if (repoInFlight && store.repoInfo?.directory === dir) return
-    if (store.repoInfo?.directory === dir && store.repoInfo?.status === "ready") return
+    if (repoInFlight && store.repoInfo?.directory === dir && !force) return
+    if (!force && store.repoInfo?.directory === dir && store.repoInfo?.versionLoaded && store.repoInfo?.status === "ready") return
     const reqId = ++repoReqId
     repoInFlight = true
-    store.repoInfo = { status: "loading", directory: dir, githubRepoUrl: null }
+    const prev = store.repoInfo?.directory === dir ? store.repoInfo : null
+    store.repoInfo = {
+      status: "loading",
+      directory: dir,
+      githubRepoUrl: prev?.githubRepoUrl || null,
+      versionLoaded: Boolean(prev?.versionLoaded),
+      projectVersion: prev?.projectVersion || "",
+      projectVersionSource: prev?.projectVersionSource || "",
+    }
     task.spawn(async () => {
       try {
         const next = await loadRepoInfo(dir)
@@ -119,7 +187,14 @@ function createDataServices({ Process, store, changed, resolveDirectory }) {
         repoInFlight = false
       } catch {
         if (reqId !== repoReqId) return
-        store.repoInfo = { status: "ready", directory: dir, githubRepoUrl: null }
+        store.repoInfo = {
+          status: "ready",
+          directory: dir,
+          githubRepoUrl: prev?.githubRepoUrl || null,
+          versionLoaded: true,
+          projectVersion: "",
+          projectVersionSource: "",
+        }
         repoInFlight = false
       }
       changed.Fire()
@@ -644,7 +719,9 @@ function createDataServices({ Process, store, changed, resolveDirectory }) {
         if (!(store.repoInfo?.directory === dir && store.repoInfo?.status === "ready")) {
           const info = await loadRepoInfo(dir)
           if (reqId !== actionsReqId) return
-          syncRepoInfo(dir, info.githubRepoUrl)
+          repoReqId += 1
+          repoInFlight = false
+          store.repoInfo = info
           githubRepoUrl = info.githubRepoUrl
         }
         const slug = githubRepoUrl ? formatGithubRepoSlug(githubRepoUrl) : ""
@@ -697,6 +774,9 @@ function createDataServices({ Process, store, changed, resolveDirectory }) {
   }
 
   function refreshActiveSection(options) {
+    if (!options?.silent && store.activeDir) {
+      refreshRepoInfo(store.activeDir, { force: true })
+    }
     if (store.activeSection === "status") refreshStatus(store.activeDir, options)
     else if (store.activeSection === "git") refreshGit(store.activeDir, options)
     else if (store.activeSection === "actions") refreshActions(store.activeDir, options)

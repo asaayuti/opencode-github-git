@@ -85,7 +85,16 @@ function createEmptyRepoInfo(directory) {
     status: "idle",
     directory: directory || "",
     githubRepoUrl: null,
+    versionLoaded: false,
+    projectVersion: "",
+    projectVersionSource: "",
   }
+}
+
+function formatVersionLabel(rawVersion) {
+  const raw = String(rawVersion || "").trim()
+  if (!raw) return ""
+  return /^v/i.test(raw) ? raw : `v${raw}`
 }
 
 function createEmptyActionsState(directory) {
@@ -135,6 +144,7 @@ module.exports = {
   createEmptyRepoInfo,
   createEmptyActionsState,
   formatGithubRepoSlug,
+  formatVersionLabel,
   getActionRunMeta,
   getStatusCodeMeta,
   findStatusEntryByKey,

@@ -10,6 +10,15 @@
       const PLUGIN_VERSION = typeof __OPENCODE_PLUGIN_VERSION__ === "string"
         ? __OPENCODE_PLUGIN_VERSION__
         : ""
+      const PLUGIN_REPO_URL = "https://github.com/asaayuti/opencode-github-git"
+      const PLUGIN_RELEASES_URL = "https://github.com/asaayuti/opencode-github-git/releases"
+      const PLUGIN_ISSUES_URL = "https://github.com/asaayuti/opencode-github-git/issues"
+      const PROJECT_MANIFEST_FILES = [
+        "package.json",
+        "plugin.toml",
+        "Cargo.toml",
+        "pyproject.toml",
+      ]
       const MAX_DIFF_LINES = 200
       const MAX_DIFF_LINE_LENGTH = 400
       const MAX_ISSUE_LABELS = 5
@@ -130,6 +139,10 @@
 
       module.exports = {
         PLUGIN_VERSION,
+        PLUGIN_REPO_URL,
+        PLUGIN_RELEASES_URL,
+        PLUGIN_ISSUES_URL,
+        PROJECT_MANIFEST_FILES,
         PAGE_SIZE,
         SEARCH_LIMIT,
         ACTIONS_LIMIT,
@@ -256,7 +269,16 @@
           status: "idle",
           directory: directory || "",
           githubRepoUrl: null,
+          versionLoaded: false,
+          projectVersion: "",
+          projectVersionSource: "",
         }
+      }
+
+      function formatVersionLabel(rawVersion) {
+        const raw = String(rawVersion || "").trim()
+        if (!raw) return ""
+        return /^v/i.test(raw) ? raw : `v${raw}`
       }
 
       function createEmptyActionsState(directory) {
@@ -306,6 +328,7 @@
         createEmptyRepoInfo,
         createEmptyActionsState,
         formatGithubRepoSlug,
+        formatVersionLabel,
         getActionRunMeta,
         getStatusCodeMeta,
         findStatusEntryByKey,
@@ -525,6 +548,49 @@
         return { lines, truncated, binary: false }
       }
 
+      function normalizeProjectVersion(raw) {
+        const value = String(raw || "").trim()
+        if (!value || value.length > 64) return ""
+        return /^[\w.+-]+$/.test(value) ? value : ""
+      }
+
+      function parseTomlSectionVersion(text, allowedSections) {
+        let section = ""
+        const lines = String(text || "").split(/\r?\n/)
+        for (const rawLine of lines) {
+          const line = rawLine.trim()
+          if (!line || line.startsWith("#")) continue
+          const tableMatch = line.match(/^\[([^\]]+)\]$/)
+          if (tableMatch) {
+            section = tableMatch[1].trim()
+            continue
+          }
+          if (!allowedSections.includes(section)) continue
+          const verMatch = line.match(/^version\s*=\s*["']([^"']+)["'](?:\s*#.*)?$/)
+          if (verMatch) {
+            const normalized = normalizeProjectVersion(verMatch[1])
+            if (normalized) return normalized
+          }
+        }
+        return ""
+      }
+
+      function parseProjectVersion(fileName, text) {
+        if (!text) return ""
+        if (fileName === "package.json") {
+          try {
+            const pkg = JSON.parse(text)
+            return typeof pkg?.version === "string" ? normalizeProjectVersion(pkg.version) : ""
+          } catch {
+            return ""
+          }
+        }
+        if (fileName === "plugin.toml") return parseTomlSectionVersion(text, [""])
+        if (fileName === "Cargo.toml") return parseTomlSectionVersion(text, ["package"])
+        if (fileName === "pyproject.toml") return parseTomlSectionVersion(text, ["project", "tool.poetry"])
+        return ""
+      }
+
       module.exports = {
         normalizeWatchPath,
         classifyGitInnerPath,
@@ -534,6 +600,7 @@
         parseGitStatus,
         classifyDiffLine,
         parseDiffPreview,
+        parseProjectVersion,
       }
     },
     "src/services.js": (module, exports, require, __require) => {
@@ -544,6 +611,7 @@
         GIT_LOG_LIMIT,
         GIT_LOG_FORMAT,
         GIT_ENV,
+        PROJECT_MANIFEST_FILES,
       } = __require("src/constants.js")
       const {
         parseGithubRepoUrl,
@@ -558,9 +626,10 @@
         parseGitLog,
         parseGitStatus,
         parseDiffPreview,
+        parseProjectVersion,
       } = __require("src/parsers.js")
 
-      function createDataServices({ Process, store, changed, resolveDirectory }) {
+      function createDataServices({ Process, Workspace, store, changed, resolveDirectory }) {
         let prReqId = 0
         let issuesReqId = 0
         let statusReqId = 0
@@ -599,12 +668,23 @@
 
         function syncRepoInfo(dir, githubRepoUrl) {
           if (dir !== store.activeDir) return
-          repoReqId += 1
-          repoInFlight = false
+          const prev = store.repoInfo?.directory === dir ? store.repoInfo : null
+          if (prev?.versionLoaded) {
+            store.repoInfo = {
+              ...prev,
+              status: "ready",
+              directory: dir,
+              githubRepoUrl: githubRepoUrl || null,
+            }
+            return
+          }
           store.repoInfo = {
-            status: "ready",
+            status: prev?.status || "idle",
             directory: dir,
             githubRepoUrl: githubRepoUrl || null,
+            versionLoaded: false,
+            projectVersion: prev?.projectVersion || "",
+            projectVersionSource: prev?.projectVersionSource || "",
           }
         }
 
@@ -627,29 +707,84 @@
           return remoteUrlRes.ok ? parseGithubRepoUrl(remoteUrlRes.stdout) : null
         }
 
-        async function loadRepoInfo(dir) {
-          const topResult = await runGit(dir, ["rev-parse", "--show-toplevel"])
-          if (!topResult.ok) return { status: "ready", directory: dir, githubRepoUrl: null }
-          const repoRoot = topResult.stdout.trim() || dir
-          const upstreamRes = await runGit(repoRoot, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
-          const upstream = upstreamRes.ok ? upstreamRes.stdout.trim() : ""
-          const githubRepoUrl = await resolveRemoteGithubUrl(repoRoot, upstream)
-          return { status: "ready", directory: dir, githubRepoUrl }
+        async function loadProjectVersion(dir, repoRoot) {
+          if (Workspace?.ReadFileAsync && dir && dir === store.activeDir) {
+            const reads = await Promise.all(
+              PROJECT_MANIFEST_FILES.map(async (fileName) => {
+                try {
+                  const res = await Workspace.ReadFileAsync(fileName)
+                  return { fileName, text: typeof res?.text === "string" ? res.text : "" }
+                } catch {
+                  return { fileName, text: "" }
+                }
+              }),
+            )
+            for (const { fileName, text } of reads) {
+              const version = parseProjectVersion(fileName, text)
+              if (version) return { projectVersion: version, projectVersionSource: fileName }
+            }
+          }
+          if (repoRoot) {
+            const tagRes = await runGit(repoRoot, ["describe", "--tags", "--abbrev=0"])
+            if (tagRes.ok) {
+              const tag = String(tagRes.stdout || "").trim().split(/\r?\n/)[0]
+              if (tag) return { projectVersion: tag, projectVersionSource: "Git tag" }
+            }
+          }
+          return { projectVersion: "", projectVersionSource: "" }
         }
 
-        function refreshRepoInfo(targetDir) {
+        async function loadRepoInfo(dir) {
+          const topResult = await runGit(dir, ["rev-parse", "--show-toplevel"])
+          const repoRoot = topResult.ok ? (topResult.stdout.trim() || dir) : ""
+          const [githubRepoUrl, versionInfo] = await Promise.all([
+            (async () => {
+              if (!repoRoot) return null
+              const upstreamRes = await runGit(repoRoot, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+              const upstream = upstreamRes.ok ? upstreamRes.stdout.trim() : ""
+              return resolveRemoteGithubUrl(repoRoot, upstream)
+            })(),
+            loadProjectVersion(dir, repoRoot),
+          ])
+          return {
+            status: "ready",
+            directory: dir,
+            githubRepoUrl,
+            versionLoaded: true,
+            projectVersion: versionInfo.projectVersion,
+            projectVersionSource: versionInfo.projectVersionSource,
+          }
+        }
+
+        function refreshRepoInfo(targetDir, options) {
+          const force = Boolean(options?.force)
           const dir = resolveDirectory(targetDir)
           if (!dir) {
             repoReqId += 1
             repoInFlight = false
-            store.repoInfo = { status: "ready", directory: "", githubRepoUrl: null }
+            store.repoInfo = {
+              status: "ready",
+              directory: "",
+              githubRepoUrl: null,
+              versionLoaded: true,
+              projectVersion: "",
+              projectVersionSource: "",
+            }
             return
           }
-          if (repoInFlight && store.repoInfo?.directory === dir) return
-          if (store.repoInfo?.directory === dir && store.repoInfo?.status === "ready") return
+          if (repoInFlight && store.repoInfo?.directory === dir && !force) return
+          if (!force && store.repoInfo?.directory === dir && store.repoInfo?.versionLoaded && store.repoInfo?.status === "ready") return
           const reqId = ++repoReqId
           repoInFlight = true
-          store.repoInfo = { status: "loading", directory: dir, githubRepoUrl: null }
+          const prev = store.repoInfo?.directory === dir ? store.repoInfo : null
+          store.repoInfo = {
+            status: "loading",
+            directory: dir,
+            githubRepoUrl: prev?.githubRepoUrl || null,
+            versionLoaded: Boolean(prev?.versionLoaded),
+            projectVersion: prev?.projectVersion || "",
+            projectVersionSource: prev?.projectVersionSource || "",
+          }
           task.spawn(async () => {
             try {
               const next = await loadRepoInfo(dir)
@@ -658,7 +793,14 @@
               repoInFlight = false
             } catch {
               if (reqId !== repoReqId) return
-              store.repoInfo = { status: "ready", directory: dir, githubRepoUrl: null }
+              store.repoInfo = {
+                status: "ready",
+                directory: dir,
+                githubRepoUrl: prev?.githubRepoUrl || null,
+                versionLoaded: true,
+                projectVersion: "",
+                projectVersionSource: "",
+              }
               repoInFlight = false
             }
             changed.Fire()
@@ -1183,7 +1325,9 @@
               if (!(store.repoInfo?.directory === dir && store.repoInfo?.status === "ready")) {
                 const info = await loadRepoInfo(dir)
                 if (reqId !== actionsReqId) return
-                syncRepoInfo(dir, info.githubRepoUrl)
+                repoReqId += 1
+                repoInFlight = false
+                store.repoInfo = info
                 githubRepoUrl = info.githubRepoUrl
               }
               const slug = githubRepoUrl ? formatGithubRepoSlug(githubRepoUrl) : ""
@@ -1236,6 +1380,9 @@
         }
 
         function refreshActiveSection(options) {
+          if (!options?.silent && store.activeDir) {
+            refreshRepoInfo(store.activeDir, { force: true })
+          }
           if (store.activeSection === "status") refreshStatus(store.activeDir, options)
           else if (store.activeSection === "git") refreshGit(store.activeDir, options)
           else if (store.activeSection === "actions") refreshActions(store.activeDir, options)
@@ -1398,6 +1545,9 @@
     "src/render.js": (module, exports, require, __require) => {
       const {
         PLUGIN_VERSION,
+        PLUGIN_REPO_URL,
+        PLUGIN_RELEASES_URL,
+        PLUGIN_ISSUES_URL,
         PAGE_SIZE,
         ACTIONS_LIMIT,
         GIT_LOG_LIMIT,
@@ -1429,13 +1579,14 @@
         formatSyncSummary,
         formatStatusSyncSummary,
         formatGithubRepoSlug,
+        formatVersionLabel,
         shortDirName,
         getActionRunMeta,
         getStatusCodeMeta,
       } = __require("src/utils.js")
       const { classifyDiffLine } = __require("src/parsers.js")
 
-      function createRenderer({ ui, System, search, changed, store, services, resolveDirectory, resetVisible }) {
+      function createRenderer({ ui, System, Layout, search, changed, store, services, resolveDirectory, resetVisible }) {
         function renderRows(view, rows) {
           if (rows.length === 0) {
             return [ui.text(`No matching ${store.selectedTab} pull requests.`, { px: 10, py: 10 })]
@@ -2102,6 +2253,13 @@
             ? rawFooterRepoUrl
             : null
           const footerRepoSlug = footerGithubRepoUrl ? formatGithubRepoSlug(footerGithubRepoUrl) : ""
+          const activeRepoInfo = store.repoInfo?.directory === store.activeDir ? store.repoInfo : null
+          const footerProjectVersion = activeRepoInfo?.projectVersion
+            ? formatVersionLabel(activeRepoInfo.projectVersion)
+            : ""
+          const footerProjectVersionHelp = activeRepoInfo?.projectVersion
+            ? `Project version from ${activeRepoInfo.projectVersionSource || "project"}: ${activeRepoInfo.projectVersion}`
+            : ""
           const showLimitNote = isStatusTab
             ? false
             : isGitTab
@@ -2250,6 +2408,15 @@
                   }
                 }),
               }),
+              ui.iconButton({
+                key: "open-about",
+                icon: "info",
+                label: "About GitHub & Git",
+                variant: "ghost",
+                onPress: view.Handler(() => {
+                  Layout?.OpenSettings?.("about")
+                }),
+              }),
             ]),
             ui.row({
               w: "full",
@@ -2355,7 +2522,7 @@
                   ),
                 ]
               : []),
-            ...(footerGithubRepoUrl || PLUGIN_VERSION
+            ...(footerGithubRepoUrl || footerProjectVersion
               ? [
                   ui.row({
                     key: "panel-footer",
@@ -2387,14 +2554,15 @@
                         ]
                       : []),
                     ui.spacer({ grow: 1 }),
-                    ...(PLUGIN_VERSION
+                    ...(footerProjectVersion
                       ? [
-                          ui.text(`v${PLUGIN_VERSION}`, {
-                            key: "footer-plugin-version",
+                          ui.text(footerProjectVersion, {
+                            key: "footer-project-version",
                             size: 11,
                             mono: true,
                             color: "text-weak",
                             noWrap: true,
+                            help: footerProjectVersionHelp,
                           }),
                         ]
                       : []),
@@ -2404,8 +2572,85 @@
           ])
         }
 
+        function renderAboutPage(view) {
+          const versionText = PLUGIN_VERSION ? `v${PLUGIN_VERSION}` : "Unknown"
+          return ui.col({ w: "full", gap: 14, py: 4 }, [
+            ui.frame({
+              w: "full",
+              gap: 6,
+              px: 14,
+              py: 12,
+              fill: "surface-1",
+              border: "border-weak",
+              borderWidth: 1,
+              radius: 8,
+            }, [
+              ui.row({ gap: 8, align: "center", wrap: true }, [
+                ui.icon("github", { size: 18 }),
+                ui.text("GitHub & Git", { size: 16, weight: "semibold" }),
+                ui.text(versionText, {
+                  key: "about-plugin-version",
+                  size: 12,
+                  mono: true,
+                  color: "text-weak",
+                }),
+              ]),
+              ui.text(
+                "Inspect local and remote Git commit logs, read-only workspace status with inline diff previews, authored Issues and PRs (including Draft PRs), and GitHub Actions workflow runs in one OpenCode Desktop panel.",
+                { size: 13, color: "text-weak", wrap: true },
+              ),
+              ui.text("Plugin ID: opencode-github-git · License: MIT", {
+                size: 12,
+                color: "text-weak",
+                mono: true,
+                wrap: true,
+              }),
+            ]),
+            ui.col({ gap: 6 }, [
+              ui.text("Links", { size: 13, weight: "semibold" }),
+              ui.row({ gap: 8, wrap: true }, [
+                ui.button({
+                  key: "about-link-repo",
+                  text: "Repository",
+                  icon: "github",
+                  size: "small",
+                  variant: "neutral",
+                  onPress: view.Handler(() => {
+                    System.OpenExternal(PLUGIN_REPO_URL)
+                  }),
+                }),
+                ui.button({
+                  key: "about-link-releases",
+                  text: "Releases",
+                  size: "small",
+                  variant: "ghost",
+                  onPress: view.Handler(() => {
+                    System.OpenExternal(PLUGIN_RELEASES_URL)
+                  }),
+                }),
+                ui.button({
+                  key: "about-link-issues",
+                  text: "Report an issue",
+                  size: "small",
+                  variant: "ghost",
+                  onPress: view.Handler(() => {
+                    System.OpenExternal(PLUGIN_ISSUES_URL)
+                  }),
+                }),
+              ]),
+            ]),
+            ui.col({ gap: 4 }, [
+              ui.text("Requirements", { size: 13, weight: "semibold" }),
+              ui.text("• OpenCode Desktop (contract 1.21)", { size: 12, color: "text-weak" }),
+              ui.text("• git available on PATH (for Git Log, Status, and tag fallback version)", { size: 12, color: "text-weak", wrap: true }),
+              ui.text("• GitHub CLI (gh) authenticated via gh auth login (for Issues, PR, and Actions)", { size: 12, color: "text-weak", wrap: true }),
+            ]),
+          ])
+        }
+
         return {
           renderPanel,
+          renderAboutPage,
         }
       }
 
@@ -2484,6 +2729,7 @@
 
         const services = createDataServices({
           Process,
+          Workspace,
           store,
           changed,
           resolveDirectory,
@@ -2494,9 +2740,10 @@
           store,
           services,
         })
-        const { renderPanel } = createRenderer({
+        const { renderPanel, renderAboutPage } = createRenderer({
           ui,
           System,
+          Layout,
           search,
           changed,
           store,
@@ -2543,6 +2790,7 @@
         })
 
         function ensureActiveSectionLoaded(asyncSpawn) {
+          let actionsWillLoadRepoInfo = false
           if (store.activeSection === "status") {
             if (store.statusState.status === "idle") {
               if (asyncSpawn) task.spawn(() => services.refreshStatus(store.activeDir))
@@ -2555,6 +2803,7 @@
             }
           } else if (store.activeSection === "actions") {
             if (store.actionsState.status === "idle") {
+              actionsWillLoadRepoInfo = true
               if (asyncSpawn) task.spawn(() => services.refreshActions(store.activeDir))
               else services.refreshActions(store.activeDir)
             }
@@ -2563,19 +2812,18 @@
               if (asyncSpawn) task.spawn(services.refreshIssues)
               else services.refreshIssues()
             }
-            if (store.activeDir && store.repoInfo.status === "idle") {
-              if (asyncSpawn) task.spawn(() => services.refreshRepoInfo(store.activeDir))
-              else services.refreshRepoInfo(store.activeDir)
-            }
-          } else {
-            if (store.state.status === "idle") {
-              if (asyncSpawn) task.spawn(services.refresh)
-              else services.refresh()
-            }
-            if (store.activeDir && store.repoInfo.status === "idle") {
-              if (asyncSpawn) task.spawn(() => services.refreshRepoInfo(store.activeDir))
-              else services.refreshRepoInfo(store.activeDir)
-            }
+          } else if (store.state.status === "idle") {
+            if (asyncSpawn) task.spawn(services.refresh)
+            else services.refresh()
+          }
+          if (
+            !actionsWillLoadRepoInfo &&
+            store.activeDir &&
+            !store.repoInfo.versionLoaded &&
+            store.repoInfo.status !== "loading"
+          ) {
+            if (asyncSpawn) task.spawn(() => services.refreshRepoInfo(store.activeDir))
+            else services.refreshRepoInfo(store.activeDir)
           }
         }
 
@@ -2593,6 +2841,15 @@
             ensureActiveSectionLoaded(true)
             return view.Memo("opencode-github-git", changed.Version(), () => renderPanel(view))
           },
+        })
+
+        ctx.AddSettingsPage?.({
+          id: "about",
+          title: "GitHub & Git",
+          description: "Plugin version, links, and requirements",
+          icon: "info",
+          about: true,
+          render: (view) => renderAboutPage(view),
         })
 
         ctx.AddCommand({

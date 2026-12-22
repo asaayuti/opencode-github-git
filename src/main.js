@@ -68,6 +68,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
   const services = createDataServices({
     Process,
+    Workspace,
     store,
     changed,
     resolveDirectory,
@@ -78,9 +79,10 @@ module.exports = plugin.defineWindow((ctx) => {
     store,
     services,
   })
-  const { renderPanel } = createRenderer({
+  const { renderPanel, renderAboutPage } = createRenderer({
     ui,
     System,
+    Layout,
     search,
     changed,
     store,
@@ -127,6 +129,7 @@ module.exports = plugin.defineWindow((ctx) => {
   })
 
   function ensureActiveSectionLoaded(asyncSpawn) {
+    let actionsWillLoadRepoInfo = false
     if (store.activeSection === "status") {
       if (store.statusState.status === "idle") {
         if (asyncSpawn) task.spawn(() => services.refreshStatus(store.activeDir))
@@ -139,6 +142,7 @@ module.exports = plugin.defineWindow((ctx) => {
       }
     } else if (store.activeSection === "actions") {
       if (store.actionsState.status === "idle") {
+        actionsWillLoadRepoInfo = true
         if (asyncSpawn) task.spawn(() => services.refreshActions(store.activeDir))
         else services.refreshActions(store.activeDir)
       }
@@ -147,19 +151,18 @@ module.exports = plugin.defineWindow((ctx) => {
         if (asyncSpawn) task.spawn(services.refreshIssues)
         else services.refreshIssues()
       }
-      if (store.activeDir && store.repoInfo.status === "idle") {
-        if (asyncSpawn) task.spawn(() => services.refreshRepoInfo(store.activeDir))
-        else services.refreshRepoInfo(store.activeDir)
-      }
-    } else {
-      if (store.state.status === "idle") {
-        if (asyncSpawn) task.spawn(services.refresh)
-        else services.refresh()
-      }
-      if (store.activeDir && store.repoInfo.status === "idle") {
-        if (asyncSpawn) task.spawn(() => services.refreshRepoInfo(store.activeDir))
-        else services.refreshRepoInfo(store.activeDir)
-      }
+    } else if (store.state.status === "idle") {
+      if (asyncSpawn) task.spawn(services.refresh)
+      else services.refresh()
+    }
+    if (
+      !actionsWillLoadRepoInfo &&
+      store.activeDir &&
+      !store.repoInfo.versionLoaded &&
+      store.repoInfo.status !== "loading"
+    ) {
+      if (asyncSpawn) task.spawn(() => services.refreshRepoInfo(store.activeDir))
+      else services.refreshRepoInfo(store.activeDir)
     }
   }
 
@@ -177,6 +180,15 @@ module.exports = plugin.defineWindow((ctx) => {
       ensureActiveSectionLoaded(true)
       return view.Memo("opencode-github-git", changed.Version(), () => renderPanel(view))
     },
+  })
+
+  ctx.AddSettingsPage?.({
+    id: "about",
+    title: "GitHub & Git",
+    description: "Plugin version, links, and requirements",
+    icon: "info",
+    about: true,
+    render: (view) => renderAboutPage(view),
   })
 
   ctx.AddCommand({
