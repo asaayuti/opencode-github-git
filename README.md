@@ -4,7 +4,7 @@ Plugin **OpenCode Desktop** untuk melihat riwayat commit Git (lokal & remote), m
 
 ## Fitur
 
-Panel **GitHub & Git** memiliki empat section pada switcher atas dengan urutan **`Git Log | Status | Issues | PR`** (saat panel pertama dibuka, section aktif default adalah **`PR`**):
+Panel **GitHub & Git** memiliki empat section pada switcher atas dengan urutan **`Git Log | Status | Issues | PR`** (saat panel pertama dibuka, section aktif default adalah **`Git Log`**):
 
 - **Git Log**
   - Menampilkan hingga 200 commit terbaru untuk scope **`Local`** dan **`Remote`**.

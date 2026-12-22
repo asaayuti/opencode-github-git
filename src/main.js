@@ -31,7 +31,7 @@ module.exports = plugin.defineWindow((ctx) => {
     repoInfo: createEmptyRepoInfo(""),
     expandedDiffKey: null,
     diffState: { key: null, status: "idle" },
-    activeSection: "prs",
+    activeSection: "git",
     selectedTab: "open",
     issueScope: "open",
     statusScope: "all",
