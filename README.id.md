@@ -31,7 +31,7 @@ Panel **GitHub & Git** memiliki lima section pada switcher atas dengan urutan **
   - Pencarian mencocokkan judul, repository, `#nomor`, author, dan nama label.
 - **PR**
   - Memuat pull requests buatan `@me` lewat `gh search prs --author @me --archived=false` (hingga 1.000 hasil).
-  - Toggle **`Open`** / **`Closed`**, pengurutan **`Updated`** / **`Newest`**, dan pencarian berdasarkan judul, repository, atau `#nomor`.
+  - Tab **`Open`** / **`Draft`** / **`Closed`** (PR draft ditandai di tab **`Open`** sekaligus dikelompokkan di tab **`Draft`**), pengurutan **`Updated`** / **`Newest`**, dan pencarian berdasarkan judul, repository, `#nomor`, atau `draft`.
 - **Actions** *(read-only)*
   - Memuat hingga 50 workflow run terbaru dari repository GitHub workspace aktif lewat `gh run list --repo <owner/repo>`.
   - Sub-tab filter **`All`**, **`Failed`**, **`Running`**, dan **`Success`**, serta pencarian berdasarkan workflow, judul, branch, event, SHA, atau status.

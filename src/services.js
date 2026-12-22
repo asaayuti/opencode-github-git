@@ -144,7 +144,7 @@ function createDataServices({ Process, store, changed, resolveDirectory }) {
           args: [
             "search", "prs", "--author", "@me", "--archived=false",
             "--sort", "updated", "--order", "desc", "--limit", String(SEARCH_LIMIT),
-            "--json", "number,title,url,repository,state,updatedAt,createdAt,author",
+            "--json", "number,title,url,repository,state,isDraft,updatedAt,createdAt,author",
           ],
           env: { GH_HOST: "github.com", GH_PROMPT_DISABLED: "1" },
           timeout: 30,
@@ -159,6 +159,7 @@ function createDataServices({ Process, store, changed, resolveDirectory }) {
           status: "ready",
           tabs: {
             open: rows.filter((pr) => pr.state === "open"),
+            draft: rows.filter((pr) => pr.state === "open" && Boolean(pr.isDraft)),
             closed: rows.filter((pr) => pr.state === "closed" || pr.state === "merged"),
           },
           limited: rows.length === SEARCH_LIMIT,

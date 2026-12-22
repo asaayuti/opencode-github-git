@@ -28,6 +28,11 @@ const STATE_TABS = [
   { id: "open", label: "Open" },
   { id: "closed", label: "Closed" },
 ]
+const PR_STATE_TABS = [
+  { id: "open", label: "Open" },
+  { id: "draft", label: "Draft" },
+  { id: "closed", label: "Closed" },
+]
 const STATUS_SCOPES = [
   { id: "all", label: "All" },
   { id: "staged", label: "Staged" },
@@ -78,6 +83,7 @@ const GIT_HISTORY_FILES = new Set([
 ])
 const PR_STATUS = {
   open: { label: "Open", color: "#3fb950" },
+  draft: { label: "Draft", color: "text-weak" },
   merged: { label: "Merged", color: "#a371f7" },
   closed: { label: "Closed", color: "#f85149" },
 }
@@ -131,6 +137,7 @@ module.exports = {
   SECTIONS,
   ACTIONS_SCOPES,
   STATE_TABS,
+  PR_STATE_TABS,
   STATUS_SCOPES,
   STATUS_GROUPS,
   STATUS_CODE_META,

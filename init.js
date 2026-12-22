@@ -32,6 +32,11 @@
         { id: "open", label: "Open" },
         { id: "closed", label: "Closed" },
       ]
+      const PR_STATE_TABS = [
+        { id: "open", label: "Open" },
+        { id: "draft", label: "Draft" },
+        { id: "closed", label: "Closed" },
+      ]
       const STATUS_SCOPES = [
         { id: "all", label: "All" },
         { id: "staged", label: "Staged" },
@@ -82,6 +87,7 @@
       ])
       const PR_STATUS = {
         open: { label: "Open", color: "#3fb950" },
+        draft: { label: "Draft", color: "text-weak" },
         merged: { label: "Merged", color: "#a371f7" },
         closed: { label: "Closed", color: "#f85149" },
       }
@@ -135,6 +141,7 @@
         SECTIONS,
         ACTIONS_SCOPES,
         STATE_TABS,
+        PR_STATE_TABS,
         STATUS_SCOPES,
         STATUS_GROUPS,
         STATUS_CODE_META,
@@ -671,7 +678,7 @@
                 args: [
                   "search", "prs", "--author", "@me", "--archived=false",
                   "--sort", "updated", "--order", "desc", "--limit", String(SEARCH_LIMIT),
-                  "--json", "number,title,url,repository,state,updatedAt,createdAt,author",
+                  "--json", "number,title,url,repository,state,isDraft,updatedAt,createdAt,author",
                 ],
                 env: { GH_HOST: "github.com", GH_PROMPT_DISABLED: "1" },
                 timeout: 30,
@@ -686,6 +693,7 @@
                 status: "ready",
                 tabs: {
                   open: rows.filter((pr) => pr.state === "open"),
+                  draft: rows.filter((pr) => pr.state === "open" && Boolean(pr.isDraft)),
                   closed: rows.filter((pr) => pr.state === "closed" || pr.state === "merged"),
                 },
                 limited: rows.length === SEARCH_LIMIT,
@@ -1394,6 +1402,7 @@
         SECTIONS,
         ACTIONS_SCOPES,
         STATE_TABS,
+        PR_STATE_TABS,
         STATUS_SCOPES,
         STATUS_GROUPS,
         GIT_SCOPES,
@@ -1426,7 +1435,8 @@
             return [ui.text(`No matching ${store.selectedTab} pull requests.`, { px: 10, py: 10 })]
           }
           const entries = rows.slice(0, store.visible).map((pr) => {
-            const status = PR_STATUS[pr.state]
+            const isDraft = pr.state === "open" && Boolean(pr.isDraft)
+            const status = isDraft ? PR_STATUS.draft : PR_STATUS[pr.state]
             const id = `${pr.repository.nameWithOwner}#${pr.number}`
             const author = pr.author?.login || "Unknown author"
             return ui.frame({ key: id, gap: 3, px: 10, py: 8, border: "border-weak", borderSides: [1, 0, 0, 0] }, [
@@ -1434,7 +1444,7 @@
                 ui.icon("review", { size: 15, color: status.color }),
                 ui.button({
                   text: pr.title,
-                  label: `${pr.title}, ${id}`,
+                  label: `${pr.title}, ${id}${isDraft ? ", Draft" : ""}`,
                   help: pr.title,
                   minW: 0,
                   variant: "ghost",
@@ -1444,6 +1454,20 @@
                     }
                   }),
                 }),
+                ...(isDraft
+                  ? [
+                      ui.frame({
+                        key: `${id}-draft`,
+                        px: 6,
+                        py: 1,
+                        radius: 10,
+                        border: "border-weak",
+                        borderWidth: 1,
+                      }, [
+                        ui.text("Draft", { size: 11, color: "text-weak", noWrap: true }),
+                      ]),
+                    ]
+                  : []),
               ]),
               ui.text(`${id} · ${author} · ${status.label} · Updated ${pr.updatedAt.slice(0, 10)}`, {
                 pl: 21, size: 12, color: "text-weak", wrap: true,
@@ -1894,7 +1918,9 @@
           const tabs = state.tabs
           const issueTabs = issueState.tabs
           const matching = (tab) => (tabs?.[tab] || []).filter((pr) =>
-            `${pr.title} ${pr.repository.nameWithOwner}#${pr.number}`.toLowerCase().includes(query),
+            `${pr.title} ${pr.repository.nameWithOwner}#${pr.number} ${pr.state === "open" && pr.isDraft ? "draft" : ""}`
+              .toLowerCase()
+              .includes(query),
           )
           const matchingIssues = (scope) => (issueTabs?.[scope] || []).filter((issue) => {
             const labelText = Array.isArray(issue.labels)
@@ -1927,6 +1953,7 @@
             success: matchingActions.filter((run) => getActionRunMeta(run).bucket === "success"),
           }
           const openRows = matching("open")
+          const draftRows = matching("draft")
           const closedRows = matching("closed")
           const openIssueRows = matchingIssues("open")
           const closedIssueRows = matchingIssues("closed")
@@ -2010,7 +2037,11 @@
               ]
             }
             if (state.status === "ready") {
-              const rows = store.selectedTab === "open" ? openRows : closedRows
+              const rows = store.selectedTab === "open"
+                ? openRows
+                : store.selectedTab === "draft"
+                  ? draftRows
+                  : closedRows
               rows.sort((a, b) => b[store.sortBy].localeCompare(a[store.sortBy]))
               content = renderRows(view, rows)
             }
@@ -2091,7 +2122,7 @@
                 ? "Filter by workflow, title, branch, event, sha, or status"
                 : isIssuesTab
                   ? "Filter by title, repository, #number, author, or label"
-                  : "Filter by title, repository, or #number"
+                  : "Filter by title, repository, #number, or draft"
 
           const hasConflicts = Boolean(statusState.groups?.conflicts?.length) || store.statusScope === "conflicts"
           const visibleStatusScopes = STATUS_SCOPES.filter(({ id }) => id !== "conflicts" || hasConflicts)
@@ -2159,11 +2190,11 @@
                   }),
                 ])
               : ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1" }, [
-                  ...STATE_TABS.map(({ id, label }) => {
+                  ...(isIssuesTab ? STATE_TABS : PR_STATE_TABS).map(({ id, label }) => {
                     const isLoaded = isIssuesTab ? Boolean(issueTabs) : Boolean(tabs)
                     const count = isIssuesTab
                       ? (id === "open" ? openIssueRows.length : closedIssueRows.length)
-                      : (id === "open" ? openRows.length : closedRows.length)
+                      : (id === "open" ? openRows.length : id === "draft" ? draftRows.length : closedRows.length)
                     const current = isIssuesTab ? store.issueScope : store.selectedTab
                     return ui.button({
                       key: `${activeSection}-${id}`,

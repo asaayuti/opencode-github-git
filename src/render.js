@@ -9,6 +9,7 @@ const {
   SECTIONS,
   ACTIONS_SCOPES,
   STATE_TABS,
+  PR_STATE_TABS,
   STATUS_SCOPES,
   STATUS_GROUPS,
   GIT_SCOPES,
@@ -41,7 +42,8 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
       return [ui.text(`No matching ${store.selectedTab} pull requests.`, { px: 10, py: 10 })]
     }
     const entries = rows.slice(0, store.visible).map((pr) => {
-      const status = PR_STATUS[pr.state]
+      const isDraft = pr.state === "open" && Boolean(pr.isDraft)
+      const status = isDraft ? PR_STATUS.draft : PR_STATUS[pr.state]
       const id = `${pr.repository.nameWithOwner}#${pr.number}`
       const author = pr.author?.login || "Unknown author"
       return ui.frame({ key: id, gap: 3, px: 10, py: 8, border: "border-weak", borderSides: [1, 0, 0, 0] }, [
@@ -49,7 +51,7 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
           ui.icon("review", { size: 15, color: status.color }),
           ui.button({
             text: pr.title,
-            label: `${pr.title}, ${id}`,
+            label: `${pr.title}, ${id}${isDraft ? ", Draft" : ""}`,
             help: pr.title,
             minW: 0,
             variant: "ghost",
@@ -59,6 +61,20 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
               }
             }),
           }),
+          ...(isDraft
+            ? [
+                ui.frame({
+                  key: `${id}-draft`,
+                  px: 6,
+                  py: 1,
+                  radius: 10,
+                  border: "border-weak",
+                  borderWidth: 1,
+                }, [
+                  ui.text("Draft", { size: 11, color: "text-weak", noWrap: true }),
+                ]),
+              ]
+            : []),
         ]),
         ui.text(`${id} · ${author} · ${status.label} · Updated ${pr.updatedAt.slice(0, 10)}`, {
           pl: 21, size: 12, color: "text-weak", wrap: true,
@@ -509,7 +525,9 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
     const tabs = state.tabs
     const issueTabs = issueState.tabs
     const matching = (tab) => (tabs?.[tab] || []).filter((pr) =>
-      `${pr.title} ${pr.repository.nameWithOwner}#${pr.number}`.toLowerCase().includes(query),
+      `${pr.title} ${pr.repository.nameWithOwner}#${pr.number} ${pr.state === "open" && pr.isDraft ? "draft" : ""}`
+        .toLowerCase()
+        .includes(query),
     )
     const matchingIssues = (scope) => (issueTabs?.[scope] || []).filter((issue) => {
       const labelText = Array.isArray(issue.labels)
@@ -542,6 +560,7 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
       success: matchingActions.filter((run) => getActionRunMeta(run).bucket === "success"),
     }
     const openRows = matching("open")
+    const draftRows = matching("draft")
     const closedRows = matching("closed")
     const openIssueRows = matchingIssues("open")
     const closedIssueRows = matchingIssues("closed")
@@ -625,7 +644,11 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
         ]
       }
       if (state.status === "ready") {
-        const rows = store.selectedTab === "open" ? openRows : closedRows
+        const rows = store.selectedTab === "open"
+          ? openRows
+          : store.selectedTab === "draft"
+            ? draftRows
+            : closedRows
         rows.sort((a, b) => b[store.sortBy].localeCompare(a[store.sortBy]))
         content = renderRows(view, rows)
       }
@@ -706,7 +729,7 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
           ? "Filter by workflow, title, branch, event, sha, or status"
           : isIssuesTab
             ? "Filter by title, repository, #number, author, or label"
-            : "Filter by title, repository, or #number"
+            : "Filter by title, repository, #number, or draft"
 
     const hasConflicts = Boolean(statusState.groups?.conflicts?.length) || store.statusScope === "conflicts"
     const visibleStatusScopes = STATUS_SCOPES.filter(({ id }) => id !== "conflicts" || hasConflicts)
@@ -774,11 +797,11 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
             }),
           ])
         : ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1" }, [
-            ...STATE_TABS.map(({ id, label }) => {
+            ...(isIssuesTab ? STATE_TABS : PR_STATE_TABS).map(({ id, label }) => {
               const isLoaded = isIssuesTab ? Boolean(issueTabs) : Boolean(tabs)
               const count = isIssuesTab
                 ? (id === "open" ? openIssueRows.length : closedIssueRows.length)
-                : (id === "open" ? openRows.length : closedRows.length)
+                : (id === "open" ? openRows.length : id === "draft" ? draftRows.length : closedRows.length)
               const current = isIssuesTab ? store.issueScope : store.selectedTab
               return ui.button({
                 key: `${activeSection}-${id}`,

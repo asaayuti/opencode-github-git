@@ -31,7 +31,7 @@ The **GitHub & Git** panel provides five sections in the top switcher in the ord
   - Search matches title, repository, `#number`, author, and label names.
 - **PR**
   - Lists pull requests authored by `@me` via `gh search prs --author @me --archived=false` (up to 1,000 results).
-  - **`Open`** / **`Closed`** toggle, **`Updated`** / **`Newest`** sort order, and search by title, repository, or `#number`.
+  - **`Open`** / **`Draft`** / **`Closed`** tabs (draft PRs are labeled in **`Open`** and grouped separately in **`Draft`**), **`Updated`** / **`Newest`** sort order, and search by title, repository, `#number`, or `draft`.
 - **Actions** *(read-only)*
   - Lists up to 50 recent workflow runs for the active GitHub repository via `gh run list --repo <owner/repo>`.
   - **`All`**, **`Failed`**, **`Running`**, and **`Success`** filter sub-tabs, plus search by workflow, title, branch, event, SHA, or status.
