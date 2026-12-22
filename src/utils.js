@@ -1,6 +1,7 @@
 const {
   STATUS_GROUPS,
   STATUS_CODE_META,
+  ACTION_STATUS_META,
   GITHUB_REPO_URL,
   GITHUB_LABEL_COLOR,
 } = require("./constants")
@@ -87,6 +88,21 @@ function createEmptyRepoInfo(directory) {
   }
 }
 
+function createEmptyActionsState(directory) {
+  return {
+    status: "idle",
+    directory: directory || "",
+    githubRepoUrl: null,
+  }
+}
+
+function getActionRunMeta(run) {
+  const status = String(run?.status || "").toLowerCase()
+  const conclusion = String(run?.conclusion || "").toLowerCase()
+  const key = status === "completed" && conclusion ? conclusion : status
+  return ACTION_STATUS_META[key] || { label: key || "Unknown", icon: "clock", color: "text-weak", bucket: "other" }
+}
+
 function formatGithubRepoSlug(url) {
   if (!url || !GITHUB_REPO_URL.test(url)) return ""
   return url.slice("https://github.com/".length)
@@ -117,7 +133,9 @@ module.exports = {
   createEmptyGitState,
   createEmptyStatusState,
   createEmptyRepoInfo,
+  createEmptyActionsState,
   formatGithubRepoSlug,
+  getActionRunMeta,
   getStatusCodeMeta,
   findStatusEntryByKey,
 }

@@ -4,7 +4,7 @@ Plugin **OpenCode Desktop** untuk melihat riwayat commit Git (lokal & remote), m
 
 ## Fitur
 
-Panel **GitHub & Git** memiliki empat section pada switcher atas dengan urutan **`Git Log | Status | Issues | PR`** (saat panel pertama dibuka, section aktif default adalah **`Git Log`**):
+Panel **GitHub & Git** memiliki lima section pada switcher atas dengan urutan **`Git Log | Status | Issues | PR | Actions`** (saat panel pertama dibuka, section aktif default adalah **`Git Log`**):
 
 - **Git Log**
   - Menampilkan hingga 200 commit terbaru untuk scope **`Local`** dan **`Remote`**.
@@ -22,19 +22,23 @@ Panel **GitHub & Git** memiliki empat section pada switcher atas dengan urutan *
 - **PR**
   - Memuat pull requests buatan `@me` lewat `gh search prs --author @me --archived=false` (hingga 1.000 hasil).
   - Toggle **`Open`** / **`Closed`**, pengurutan **`Updated`** / **`Newest`**, dan pencarian berdasarkan judul, repository, atau `#nomor`.
+- **Actions** *(read-only)*
+  - Memuat hingga 50 workflow run terbaru dari repository GitHub workspace aktif lewat `gh run list --repo <owner/repo>`.
+  - Sub-tab filter **`All`**, **`Failed`**, **`Running`**, dan **`Success`**, serta pencarian berdasarkan workflow, judul, branch, event, SHA, atau status.
+  - Klik baris run untuk membuka halaman run di GitHub.
 - **Auto-refresh berbasis event (bukan polling)**
   - Memantau `.git`, `.git/logs`, `.git/refs/heads`, `.git/refs/remotes`, dan `Workspace.FileChanged` dengan debounce 300 ms.
   - Perubahan commit/ref otomatis me-refresh **`Git Log`** dan **`Status`** secara *silent* (untuk section yang sudah pernah dimuat).
   - Perubahan file workspace atau `.git/index` otomatis me-refresh **`Status`** saja (termasuk diff yang sedang terbuka).
   - Mengabaikan file *noise* (`*.lock`, `objects/`, `COMMIT_EDITMSG`).
   - Mengantrekan refresh saat jendela disembunyikan (`App.VisibilityChanged`) dan langsung menjalankannya saat tampil kembali.
-  - **`PR`** dan **`Issues`** tetap di-refresh secara manual lewat tombol **`Refresh`**.
+  - **`PR`**, **`Issues`**, dan **`Actions`** tetap di-refresh secara manual lewat tombol **`Refresh`**.
 
 ## Prasyarat
 
 - **OpenCode Desktop** dengan dukungan plugin GUI (`contract = "1.21"`).
 - **`git`** tersedia di `PATH` (untuk fitur **Git Log** dan **Status**).
-- **GitHub CLI (`gh`)** tersedia di `PATH` dan sudah login (`gh auth login`) untuk fitur **PR** dan **Issues**.
+- **GitHub CLI (`gh`)** tersedia di `PATH` dan sudah login (`gh auth login`) untuk fitur **PR**, **Issues**, dan **Actions**.
 - **Node.js** (hanya diperlukan bila membangun ulang `init.js` dari `src/`; tidak ada dependensi npm eksternal).
 
 ## Struktur File

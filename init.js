@@ -4,6 +4,7 @@
     "src/constants.js": (module, exports, require, __require) => {
       const PAGE_SIZE = 30
       const SEARCH_LIMIT = 1000
+      const ACTIONS_LIMIT = 50
       const GIT_LOG_LIMIT = 200
       const MAX_DIFF_LINES = 200
       const MAX_DIFF_LINE_LENGTH = 400
@@ -19,6 +20,13 @@
         { id: "status", label: "Status" },
         { id: "issues", label: "Issues" },
         { id: "prs", label: "PR" },
+        { id: "actions", label: "Actions" },
+      ]
+      const ACTIONS_SCOPES = [
+        { id: "all", label: "All" },
+        { id: "failed", label: "Failed" },
+        { id: "running", label: "Running" },
+        { id: "success", label: "Success" },
       ]
       const STATE_TABS = [
         { id: "open", label: "Open" },
@@ -85,15 +93,35 @@
         local: "#3fb950",
         remote: "#58a6ff",
       }
+      const ACTION_STATUS_META = {
+        success: { label: "Success", icon: "circle-check", color: "#3fb950", bucket: "success" },
+        failure: { label: "Failed", icon: "circle-x", color: "#f85149", bucket: "failed" },
+        startup_failure: { label: "Startup failed", icon: "circle-x", color: "#f85149", bucket: "failed" },
+        timed_out: { label: "Timed out", icon: "circle-x", color: "#f85149", bucket: "failed" },
+        action_required: { label: "Action required", icon: "circle-exclamation", color: "#d29922", bucket: "failed" },
+        cancelled: { label: "Cancelled", icon: "circle-ban-sign", color: "text-weak", bucket: "other" },
+        skipped: { label: "Skipped", icon: "circle-ban-sign", color: "text-weak", bucket: "other" },
+        neutral: { label: "Neutral", icon: "circle-ban-sign", color: "text-weak", bucket: "other" },
+        stale: { label: "Stale", icon: "circle-ban-sign", color: "text-weak", bucket: "other" },
+        in_progress: { label: "Running", icon: "clock", color: "#d29922", bucket: "running" },
+        queued: { label: "Queued", icon: "clock", color: "#d29922", bucket: "running" },
+        waiting: { label: "Waiting", icon: "clock", color: "#d29922", bucket: "running" },
+        requested: { label: "Requested", icon: "clock", color: "#d29922", bucket: "running" },
+        pending: { label: "Pending", icon: "clock", color: "#d29922", bucket: "running" },
+        completed: { label: "Completed", icon: "circle-check", color: "text-weak", bucket: "other" },
+      }
       const GITHUB_PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/
       const GITHUB_ISSUE_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+$/
       const GITHUB_REPO_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/
+      const GITHUB_ACTIONS_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions$/
+      const GITHUB_ACTION_RUN_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+$/
       const GITHUB_COMMIT_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/commit\/[0-9a-f]{40}$/
       const GITHUB_LABEL_COLOR = /^[0-9a-f]{6}$/i
 
       module.exports = {
         PAGE_SIZE,
         SEARCH_LIMIT,
+        ACTIONS_LIMIT,
         GIT_LOG_LIMIT,
         MAX_DIFF_LINES,
         MAX_DIFF_LINE_LENGTH,
@@ -105,6 +133,7 @@
         GIT_LOG_FORMAT,
         GIT_ENV,
         SECTIONS,
+        ACTIONS_SCOPES,
         STATE_TABS,
         STATUS_SCOPES,
         STATUS_GROUPS,
@@ -117,9 +146,12 @@
         PR_STATUS,
         ISSUE_STATUS,
         COMMIT_SCOPE_COLOR,
+        ACTION_STATUS_META,
         GITHUB_PR_URL,
         GITHUB_ISSUE_URL,
         GITHUB_REPO_URL,
+        GITHUB_ACTIONS_URL,
+        GITHUB_ACTION_RUN_URL,
         GITHUB_COMMIT_URL,
         GITHUB_LABEL_COLOR,
       }
@@ -128,6 +160,7 @@
       const {
         STATUS_GROUPS,
         STATUS_CODE_META,
+        ACTION_STATUS_META,
         GITHUB_REPO_URL,
         GITHUB_LABEL_COLOR,
       } = __require("src/constants.js")
@@ -214,6 +247,21 @@
         }
       }
 
+      function createEmptyActionsState(directory) {
+        return {
+          status: "idle",
+          directory: directory || "",
+          githubRepoUrl: null,
+        }
+      }
+
+      function getActionRunMeta(run) {
+        const status = String(run?.status || "").toLowerCase()
+        const conclusion = String(run?.conclusion || "").toLowerCase()
+        const key = status === "completed" && conclusion ? conclusion : status
+        return ACTION_STATUS_META[key] || { label: key || "Unknown", icon: "clock", color: "text-weak", bucket: "other" }
+      }
+
       function formatGithubRepoSlug(url) {
         if (!url || !GITHUB_REPO_URL.test(url)) return ""
         return url.slice("https://github.com/".length)
@@ -244,7 +292,9 @@
         createEmptyGitState,
         createEmptyStatusState,
         createEmptyRepoInfo,
+        createEmptyActionsState,
         formatGithubRepoSlug,
+        getActionRunMeta,
         getStatusCodeMeta,
         findStatusEntryByKey,
       }
@@ -478,14 +528,17 @@
       const {
         PAGE_SIZE,
         SEARCH_LIMIT,
+        ACTIONS_LIMIT,
         GIT_LOG_LIMIT,
         GIT_LOG_FORMAT,
         GIT_ENV,
       } = __require("src/constants.js")
       const {
         parseGithubRepoUrl,
+        formatGithubRepoSlug,
         createEmptyGitState,
         createEmptyStatusState,
+        createEmptyActionsState,
         findStatusEntryByKey,
       } = __require("src/utils.js")
       const {
@@ -502,11 +555,13 @@
         let diffReqId = 0
         let gitReqId = 0
         let repoReqId = 0
+        let actionsReqId = 0
         let prInFlight = false
         let issuesInFlight = false
         let statusInFlight = false
         let gitInFlight = false
         let repoInFlight = false
+        let actionsInFlight = false
 
         function runGit(dir, args, timeout = 15) {
           return Process.RunAsync({
@@ -523,9 +578,11 @@
           statusReqId += 1
           diffReqId += 1
           repoReqId += 1
+          actionsReqId += 1
           statusInFlight = false
           gitInFlight = false
           repoInFlight = false
+          actionsInFlight = false
         }
 
         function syncRepoInfo(dir, githubRepoUrl) {
@@ -1081,9 +1138,94 @@
           })
         }
 
+        function refreshActions(targetDir, options) {
+          const silent = Boolean(options?.silent)
+          const dir = resolveDirectory(targetDir)
+          store.activeDir = dir
+          if (!dir) {
+            actionsReqId += 1
+            actionsInFlight = false
+            store.actionsState = { status: "no-workspace", directory: "", githubRepoUrl: null }
+            changed.Fire()
+            return
+          }
+          if (silent && (actionsInFlight || store.actionsState.status === "loading")) return
+          const reqId = ++actionsReqId
+          actionsInFlight = true
+          const hadReady = store.actionsState.directory === dir && store.actionsState.status === "ready"
+          if (!silent || !hadReady) {
+            store.actionsState = {
+              ...(store.actionsState.directory === dir ? store.actionsState : createEmptyActionsState(dir)),
+              status: "loading",
+              directory: dir,
+            }
+            changed.Fire()
+          }
+          task.spawn(async () => {
+            try {
+              let githubRepoUrl =
+                store.repoInfo?.directory === dir && store.repoInfo?.status === "ready"
+                  ? store.repoInfo.githubRepoUrl
+                  : null
+              if (!(store.repoInfo?.directory === dir && store.repoInfo?.status === "ready")) {
+                const info = await loadRepoInfo(dir)
+                if (reqId !== actionsReqId) return
+                syncRepoInfo(dir, info.githubRepoUrl)
+                githubRepoUrl = info.githubRepoUrl
+              }
+              const slug = githubRepoUrl ? formatGithubRepoSlug(githubRepoUrl) : ""
+              if (!slug) {
+                actionsInFlight = false
+                store.actionsState = { status: "no-github-repo", directory: dir, githubRepoUrl: null }
+                changed.Fire()
+                return
+              }
+              const result = await Process.RunAsync({
+                program: "gh",
+                args: [
+                  "run", "list",
+                  "--repo", slug,
+                  "--limit", String(ACTIONS_LIMIT),
+                  "--json", "databaseId,name,workflowName,displayTitle,status,conclusion,event,headBranch,headSha,number,url,createdAt,updatedAt,startedAt",
+                ],
+                env: { GH_HOST: "github.com", GH_PROMPT_DISABLED: "1" },
+                timeout: 30,
+              })
+              if (reqId !== actionsReqId) return
+              if (!result.ok) {
+                throw new Error(String(result.stderr || result.error || "GitHub CLI failed.").trim())
+              }
+              const runs = JSON.parse(result.stdout)
+              if (!Array.isArray(runs)) throw new Error("Unexpected response from GitHub CLI.")
+              store.actionsState = {
+                status: "ready",
+                directory: dir,
+                githubRepoUrl,
+                runs,
+                limited: runs.length === ACTIONS_LIMIT,
+              }
+              actionsInFlight = false
+              if (!silent) store.visible = PAGE_SIZE
+            } catch (error) {
+              if (reqId !== actionsReqId) return
+              actionsInFlight = false
+              if (!(silent && hadReady)) {
+                store.actionsState = {
+                  status: "error",
+                  directory: dir,
+                  githubRepoUrl: store.repoInfo?.directory === dir ? store.repoInfo.githubRepoUrl : null,
+                  message: String(error.message || error).slice(0, 500),
+                }
+              }
+            }
+            changed.Fire()
+          })
+        }
+
         function refreshActiveSection(options) {
           if (store.activeSection === "status") refreshStatus(store.activeDir, options)
           else if (store.activeSection === "git") refreshGit(store.activeDir, options)
+          else if (store.activeSection === "actions") refreshActions(store.activeDir, options)
           else if (store.activeSection === "issues") refreshIssues(options)
           else refresh(options)
         }
@@ -1095,6 +1237,7 @@
           refreshIssues,
           refreshStatus,
           refreshGit,
+          refreshActions,
           refreshRepoInfo,
           refreshActiveSection,
           loadDiff,
@@ -1242,12 +1385,14 @@
     "src/render.js": (module, exports, require, __require) => {
       const {
         PAGE_SIZE,
+        ACTIONS_LIMIT,
         GIT_LOG_LIMIT,
         MAX_DIFF_LINES,
         MAX_ISSUE_LABELS,
         SEARCH_URL,
         ISSUES_SEARCH_URL,
         SECTIONS,
+        ACTIONS_SCOPES,
         STATE_TABS,
         STATUS_SCOPES,
         STATUS_GROUPS,
@@ -1259,6 +1404,8 @@
         GITHUB_PR_URL,
         GITHUB_ISSUE_URL,
         GITHUB_REPO_URL,
+        GITHUB_ACTIONS_URL,
+        GITHUB_ACTION_RUN_URL,
         GITHUB_COMMIT_URL,
       } = __require("src/constants.js")
       const {
@@ -1268,6 +1415,7 @@
         formatStatusSyncSummary,
         formatGithubRepoSlug,
         shortDirName,
+        getActionRunMeta,
         getStatusCodeMeta,
       } = __require("src/utils.js")
       const { classifyDiffLine } = __require("src/parsers.js")
@@ -1673,11 +1821,75 @@
           ]
         }
 
+        function renderActionRows(view, runs) {
+          if (runs.length === 0) {
+            let emptyText = "No matching workflow runs."
+            if (!search.Text().trim()) {
+              if (store.actionsScope === "failed") emptyText = "No failed workflow runs."
+              else if (store.actionsScope === "running") emptyText = "No workflow runs in progress."
+              else if (store.actionsScope === "success") emptyText = "No successful workflow runs."
+              else emptyText = "No workflow runs yet."
+            }
+            return [ui.text(emptyText, { px: 10, py: 10, color: "text-weak" })]
+          }
+          const entries = runs.slice(0, store.visible).map((run, index) => {
+            const meta = getActionRunMeta(run)
+            const title = run.displayTitle || run.name || run.workflowName || "Workflow run"
+            const runUrl = String(run.url || "")
+            const canOpen = GITHUB_ACTION_RUN_URL.test(runUrl)
+            const shortSha = run.headSha ? String(run.headSha).slice(0, 7) : ""
+            const dateStr = formatCommitDate(run.updatedAt || run.createdAt)
+            const metaParts = []
+            if (run.workflowName && run.workflowName !== title) metaParts.push(run.workflowName)
+            if (Number.isFinite(run.number)) metaParts.push(`#${run.number}`)
+            metaParts.push(meta.label)
+            if (run.headBranch) metaParts.push(run.headBranch)
+            if (run.event) metaParts.push(run.event)
+            if (shortSha) metaParts.push(shortSha)
+            if (dateStr) metaParts.push(dateStr)
+            const rowKey = run.databaseId ? `action-${run.databaseId}` : `action-${run.number || index}-${shortSha}`
+            return ui.frame({ key: rowKey, gap: 3, px: 10, py: 8, border: "border-weak", borderSides: [1, 0, 0, 0] }, [
+              ui.row({ gap: 6, align: "center" }, [
+                ui.icon(meta.icon, { size: 15, color: meta.color }),
+                canOpen
+                  ? ui.button({
+                      text: title,
+                      label: `${title}, ${meta.label}`,
+                      help: `${title} — open run on GitHub`,
+                      minW: 0,
+                      variant: "ghost",
+                      onPress: view.Handler(() => {
+                        if (GITHUB_ACTION_RUN_URL.test(runUrl)) {
+                          System.OpenExternal(runUrl)
+                        }
+                      }),
+                    })
+                  : ui.text(title, { minW: 0, grow: 1, weight: "medium", wrap: true }),
+              ]),
+              ui.text(metaParts.join(" · "), {
+                pl: 21, size: 12, color: "text-weak", wrap: true,
+              }),
+            ])
+          })
+          if (store.visible < runs.length) {
+            entries.push(ui.button({
+              key: "show-more-actions",
+              text: "Show more",
+              onPress: view.Handler(() => {
+                store.visible += PAGE_SIZE
+                changed.Fire()
+              }),
+            }))
+          }
+          return entries
+        }
+
         function renderPanel(view) {
-          const { state, issueState, statusState, gitState, activeSection } = store
+          const { state, issueState, statusState, gitState, actionsState, activeSection } = store
           const isGitTab = activeSection === "git"
           const isStatusTab = activeSection === "status"
           const isIssuesTab = activeSection === "issues"
+          const isActionsTab = activeSection === "actions"
           const query = search.Text().trim().toLowerCase()
           const tabs = state.tabs
           const issueTabs = issueState.tabs
@@ -1701,6 +1913,19 @@
           const matchingCommits = (scope) => (gitState.commits?.[scope] || []).filter((commit) =>
             `${commit.subject} ${commit.shortHash} ${commit.hash} ${commit.author} ${commit.refs}`.toLowerCase().includes(query),
           )
+          const actionsReady = actionsState.status === "ready"
+          const matchingActions = (actionsReady && Array.isArray(actionsState.runs) ? actionsState.runs : []).filter((run) => {
+            const meta = getActionRunMeta(run)
+            return `${run.displayTitle || ""} ${run.name || ""} ${run.workflowName || ""} ${run.headBranch || ""} ${run.headSha || ""} ${run.event || ""} ${meta.label} #${run.number || ""}`
+              .toLowerCase()
+              .includes(query)
+          })
+          const actionBuckets = {
+            all: matchingActions,
+            failed: matchingActions.filter((run) => getActionRunMeta(run).bucket === "failed"),
+            running: matchingActions.filter((run) => getActionRunMeta(run).bucket === "running"),
+            success: matchingActions.filter((run) => getActionRunMeta(run).bucket === "success"),
+          }
           const openRows = matching("open")
           const closedRows = matching("closed")
           const openIssueRows = matchingIssues("open")
@@ -1748,6 +1973,22 @@
               const rows = store.gitScope === "local" ? localCommits : remoteCommits
               content = renderCommitRows(view, rows)
             }
+          } else if (isActionsTab) {
+            if (actionsState.status === "no-workspace") {
+              content = [ui.text("Open a workspace folder to view its GitHub Actions.", { px: 10, py: 10, color: "text-weak" })]
+            } else if (actionsState.status === "no-github-repo") {
+              content = [ui.text("Current workspace does not have a GitHub remote.", { px: 10, py: 10, color: "text-weak" })]
+            } else if (actionsState.status === "idle" || actionsState.status === "loading") {
+              content = [ui.text("Loading GitHub Actions…", { px: 10, py: 10 })]
+            } else if (actionsState.status === "error") {
+              content = [
+                ui.text("Could not load GitHub Actions.", { px: 10, pt: 10 }),
+                ui.text(actionsState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
+              ]
+            } else if (actionsReady) {
+              const rows = actionBuckets[store.actionsScope] || actionBuckets.all
+              content = renderActionRows(view, rows)
+            }
           } else if (isIssuesTab) {
             if (issueState.status === "idle" || issueState.status === "loading") {
               content = [ui.text("Loading issues…", { px: 10, py: 10 })]
@@ -1779,34 +2020,45 @@
             ? statusState.status === "loading"
             : isGitTab
               ? gitState.status === "loading"
-              : isIssuesTab
-                ? issueState.status === "loading"
-                : state.status === "loading"
+              : isActionsTab
+                ? actionsState.status === "loading"
+                : isIssuesTab
+                  ? issueState.status === "loading"
+                  : state.status === "loading"
           const headerTitle = isStatusTab
             ? "Git status"
             : isGitTab
               ? "Git log"
-              : isIssuesTab
-                ? "Authored issues"
-                : "Authored by me"
+              : isActionsTab
+                ? "GitHub Actions"
+                : isIssuesTab
+                  ? "Authored issues"
+                  : "Authored by me"
           const headerGithubUrl = isStatusTab && statusState.githubRepoUrl
             ? statusState.githubRepoUrl
             : isGitTab && gitState.githubRepoUrl
               ? gitState.githubRepoUrl
-              : isIssuesTab
-                ? ISSUES_SEARCH_URL
-                : SEARCH_URL
+              : isActionsTab && actionsState.githubRepoUrl
+                ? `${actionsState.githubRepoUrl}/actions`
+                : isIssuesTab
+                  ? ISSUES_SEARCH_URL
+                  : SEARCH_URL
           const headerGithubLabel = (isStatusTab && statusState.githubRepoUrl) || (isGitTab && gitState.githubRepoUrl)
             ? "View repository on GitHub"
-            : isIssuesTab
-              ? "View authored issues on GitHub"
-              : "View authored PRs on GitHub"
+            : isActionsTab && actionsState.githubRepoUrl
+              ? "View Actions on GitHub"
+              : isIssuesTab
+                ? "View authored issues on GitHub"
+                : "View authored PRs on GitHub"
           const rawFooterRepoUrl =
             (isStatusTab && statusState.status === "ready" && statusState.directory === store.activeDir
               ? statusState.githubRepoUrl
               : null) ||
             (isGitTab && gitState.status === "ready" && gitState.directory === store.activeDir
               ? gitState.githubRepoUrl
+              : null) ||
+            (isActionsTab && actionsState.status === "ready" && actionsState.directory === store.activeDir
+              ? actionsState.githubRepoUrl
               : null) ||
             (store.repoInfo?.directory === store.activeDir ? store.repoInfo?.githubRepoUrl : null)
           const footerGithubRepoUrl = rawFooterRepoUrl && GITHUB_REPO_URL.test(rawFooterRepoUrl)
@@ -1817,23 +2069,29 @@
             ? false
             : isGitTab
               ? gitState.status === "ready" && gitState.limited?.[store.gitScope]
-              : isIssuesTab
-                ? Boolean(issueState.limited)
-                : Boolean(state.limited)
+              : isActionsTab
+                ? actionsReady && Boolean(actionsState.limited)
+                : isIssuesTab
+                  ? Boolean(issueState.limited)
+                  : Boolean(state.limited)
           const searchLabel = isStatusTab
             ? "Filter changed files"
             : isGitTab
               ? "Filter commits"
-              : isIssuesTab
-                ? "Filter issues"
-                : "Filter pull requests"
+              : isActionsTab
+                ? "Filter workflow runs"
+                : isIssuesTab
+                  ? "Filter issues"
+                  : "Filter pull requests"
           const searchPlaceholder = isStatusTab
             ? "Filter by path or status (e.g. modified, staged, untracked)"
             : isGitTab
               ? "Filter by message, hash, author, or ref"
-              : isIssuesTab
-                ? "Filter by title, repository, #number, author, or label"
-                : "Filter by title, repository, or #number"
+              : isActionsTab
+                ? "Filter by workflow, title, branch, event, sha, or status"
+                : isIssuesTab
+                  ? "Filter by title, repository, #number, author, or label"
+                  : "Filter by title, repository, or #number"
 
           const hasConflicts = Boolean(statusState.groups?.conflicts?.length) || store.statusScope === "conflicts"
           const visibleStatusScopes = STATUS_SCOPES.filter(({ id }) => id !== "conflicts" || hasConflicts)
@@ -1854,6 +2112,22 @@
                   })
                 }),
               ])
+            : isActionsTab
+              ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1", wrap: true }, [
+                  ...ACTIONS_SCOPES.map(({ id, label }) => {
+                    const count = actionBuckets[id]?.length || 0
+                    return ui.button({
+                      key: `actions-scope-${id}`,
+                      text: actionsReady ? `${label}  ${count}` : label,
+                      pressed: store.actionsScope === id,
+                      variant: store.actionsScope === id ? "neutral" : "ghost-muted",
+                      onPress: view.Handler(() => {
+                        store.actionsScope = id
+                        resetVisible()
+                      }),
+                    })
+                  }),
+                ])
             : isGitTab
               ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1" }, [
                   ...GIT_SCOPES.map(({ id, label }) => {
@@ -1932,7 +2206,8 @@
                   if (
                     headerGithubUrl === SEARCH_URL ||
                     headerGithubUrl === ISSUES_SEARCH_URL ||
-                    GITHUB_REPO_URL.test(headerGithubUrl)
+                    GITHUB_REPO_URL.test(headerGithubUrl) ||
+                    GITHUB_ACTIONS_URL.test(headerGithubUrl)
                   ) {
                     System.OpenExternal(headerGithubUrl)
                   }
@@ -1956,7 +2231,9 @@
                   ? (issueTabs ? openIssueRows.length + closedIssueRows.length : null)
                   : id === "status"
                     ? (statusReady ? statusTotalCount : null)
-                    : (gitState.status === "ready" ? (store.gitScope === "local" ? localCommits.length : remoteCommits.length) : null)
+                    : id === "actions"
+                      ? (actionsReady ? matchingActions.length : null)
+                      : (gitState.status === "ready" ? (store.gitScope === "local" ? localCommits.length : remoteCommits.length) : null)
               return ui.button({
                 key: `section-${id}`,
                 text: count !== null ? `${label}  ${count}` : label,
@@ -1977,6 +2254,12 @@
                     const dir = resolveDirectory()
                     if (dir !== store.activeDir || store.gitState.status === "idle") {
                       services.refreshGit(dir)
+                      return
+                    }
+                  } else if (id === "actions") {
+                    const dir = resolveDirectory()
+                    if (dir !== store.activeDir || store.actionsState.status === "idle") {
+                      services.refreshActions(dir)
                       return
                     }
                   } else if (id === "issues") {
@@ -2010,9 +2293,11 @@
                   ? `status-${store.statusScope}-${statusState.directory}`
                   : isGitTab
                     ? `git-${store.gitScope}-${gitState.directory}`
-                    : isIssuesTab
-                      ? `issues-${store.issueScope}`
-                      : store.selectedTab,
+                    : isActionsTab
+                      ? `actions-${store.actionsScope}-${actionsState.directory}`
+                      : isIssuesTab
+                        ? `issues-${store.issueScope}`
+                        : store.selectedTab,
                 w: "full",
                 grow: 1,
                 minH: 0,
@@ -2024,9 +2309,11 @@
                   ui.text(
                     isGitTab
                       ? `Showing up to ${GIT_LOG_LIMIT} recent commits.`
-                      : isIssuesTab
-                        ? "Showing up to 1,000 recent issues from GitHub search."
-                        : "Showing up to 1,000 recent PRs from GitHub search.",
+                      : isActionsTab
+                        ? `Showing up to ${ACTIONS_LIMIT} recent workflow runs.`
+                        : isIssuesTab
+                          ? "Showing up to 1,000 recent issues from GitHub search."
+                          : "Showing up to 1,000 recent PRs from GitHub search.",
                     { color: "text-weak" },
                   ),
                 ]
@@ -2077,7 +2364,12 @@
       const plugin = require("@opencode/plugin")
       const ui = require("@opencode/ui")
       const { PAGE_SIZE } = __require("src/constants.js")
-      const { createEmptyGitState, createEmptyStatusState, createEmptyRepoInfo } = __require("src/utils.js")
+      const {
+        createEmptyGitState,
+        createEmptyStatusState,
+        createEmptyRepoInfo,
+        createEmptyActionsState,
+      } = __require("src/utils.js")
       const { createDataServices } = __require("src/services.js")
       const { createGitWatcher } = __require("src/watchers.js")
       const { createRenderer } = __require("src/render.js")
@@ -2104,6 +2396,7 @@
           issueState: { status: "idle" },
           statusState: createEmptyStatusState(""),
           gitState: createEmptyGitState(""),
+          actionsState: createEmptyActionsState(""),
           repoInfo: createEmptyRepoInfo(""),
           expandedDiffKey: null,
           diffState: { key: null, status: "idle" },
@@ -2112,6 +2405,7 @@
           issueScope: "open",
           statusScope: "all",
           gitScope: "local",
+          actionsScope: "all",
           sortBy: "updatedAt",
           visible: PAGE_SIZE,
           activeDir: "",
@@ -2167,6 +2461,7 @@
           watcher.setup(nextDir)
           store.gitState = createEmptyGitState(nextDir)
           store.statusState = createEmptyStatusState(nextDir)
+          store.actionsState = createEmptyActionsState(nextDir)
           store.repoInfo = createEmptyRepoInfo(nextDir)
           store.expandedDiffKey = null
           store.diffState = { key: null, status: "idle" }
@@ -2176,6 +2471,9 @@
           } else if (store.activeSection === "status") {
             store.visible = PAGE_SIZE
             task.spawn(() => services.refreshStatus(nextDir))
+          } else if (store.activeSection === "actions") {
+            store.visible = PAGE_SIZE
+            task.spawn(() => services.refreshActions(nextDir))
           }
           return true
         }
@@ -2202,6 +2500,11 @@
               if (asyncSpawn) task.spawn(() => services.refreshGit(store.activeDir))
               else services.refreshGit(store.activeDir)
             }
+          } else if (store.activeSection === "actions") {
+            if (store.actionsState.status === "idle") {
+              if (asyncSpawn) task.spawn(() => services.refreshActions(store.activeDir))
+              else services.refreshActions(store.activeDir)
+            }
           } else if (store.activeSection === "issues") {
             if (store.issueState.status === "idle") {
               if (asyncSpawn) task.spawn(services.refreshIssues)
@@ -2226,7 +2529,7 @@
         ctx.AddPanel({
           id: "main",
           title: "GitHub & Git",
-          description: "Your authored GitHub PRs and issues, plus git status and local/remote git log",
+          description: "Your authored GitHub PRs and issues, GitHub Actions runs, plus git status and local/remote git log",
           icon: "github",
           onFocus: (props) => {
             syncDirectory(props?.directory)

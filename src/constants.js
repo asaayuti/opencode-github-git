@@ -1,5 +1,6 @@
 const PAGE_SIZE = 30
 const SEARCH_LIMIT = 1000
+const ACTIONS_LIMIT = 50
 const GIT_LOG_LIMIT = 200
 const MAX_DIFF_LINES = 200
 const MAX_DIFF_LINE_LENGTH = 400
@@ -15,6 +16,13 @@ const SECTIONS = [
   { id: "status", label: "Status" },
   { id: "issues", label: "Issues" },
   { id: "prs", label: "PR" },
+  { id: "actions", label: "Actions" },
+]
+const ACTIONS_SCOPES = [
+  { id: "all", label: "All" },
+  { id: "failed", label: "Failed" },
+  { id: "running", label: "Running" },
+  { id: "success", label: "Success" },
 ]
 const STATE_TABS = [
   { id: "open", label: "Open" },
@@ -81,15 +89,35 @@ const COMMIT_SCOPE_COLOR = {
   local: "#3fb950",
   remote: "#58a6ff",
 }
+const ACTION_STATUS_META = {
+  success: { label: "Success", icon: "circle-check", color: "#3fb950", bucket: "success" },
+  failure: { label: "Failed", icon: "circle-x", color: "#f85149", bucket: "failed" },
+  startup_failure: { label: "Startup failed", icon: "circle-x", color: "#f85149", bucket: "failed" },
+  timed_out: { label: "Timed out", icon: "circle-x", color: "#f85149", bucket: "failed" },
+  action_required: { label: "Action required", icon: "circle-exclamation", color: "#d29922", bucket: "failed" },
+  cancelled: { label: "Cancelled", icon: "circle-ban-sign", color: "text-weak", bucket: "other" },
+  skipped: { label: "Skipped", icon: "circle-ban-sign", color: "text-weak", bucket: "other" },
+  neutral: { label: "Neutral", icon: "circle-ban-sign", color: "text-weak", bucket: "other" },
+  stale: { label: "Stale", icon: "circle-ban-sign", color: "text-weak", bucket: "other" },
+  in_progress: { label: "Running", icon: "clock", color: "#d29922", bucket: "running" },
+  queued: { label: "Queued", icon: "clock", color: "#d29922", bucket: "running" },
+  waiting: { label: "Waiting", icon: "clock", color: "#d29922", bucket: "running" },
+  requested: { label: "Requested", icon: "clock", color: "#d29922", bucket: "running" },
+  pending: { label: "Pending", icon: "clock", color: "#d29922", bucket: "running" },
+  completed: { label: "Completed", icon: "circle-check", color: "text-weak", bucket: "other" },
+}
 const GITHUB_PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/
 const GITHUB_ISSUE_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+$/
 const GITHUB_REPO_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/
+const GITHUB_ACTIONS_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions$/
+const GITHUB_ACTION_RUN_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+$/
 const GITHUB_COMMIT_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/commit\/[0-9a-f]{40}$/
 const GITHUB_LABEL_COLOR = /^[0-9a-f]{6}$/i
 
 module.exports = {
   PAGE_SIZE,
   SEARCH_LIMIT,
+  ACTIONS_LIMIT,
   GIT_LOG_LIMIT,
   MAX_DIFF_LINES,
   MAX_DIFF_LINE_LENGTH,
@@ -101,6 +129,7 @@ module.exports = {
   GIT_LOG_FORMAT,
   GIT_ENV,
   SECTIONS,
+  ACTIONS_SCOPES,
   STATE_TABS,
   STATUS_SCOPES,
   STATUS_GROUPS,
@@ -113,9 +142,12 @@ module.exports = {
   PR_STATUS,
   ISSUE_STATUS,
   COMMIT_SCOPE_COLOR,
+  ACTION_STATUS_META,
   GITHUB_PR_URL,
   GITHUB_ISSUE_URL,
   GITHUB_REPO_URL,
+  GITHUB_ACTIONS_URL,
+  GITHUB_ACTION_RUN_URL,
   GITHUB_COMMIT_URL,
   GITHUB_LABEL_COLOR,
 }

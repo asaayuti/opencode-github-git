@@ -1,11 +1,13 @@
 const {
   PAGE_SIZE,
+  ACTIONS_LIMIT,
   GIT_LOG_LIMIT,
   MAX_DIFF_LINES,
   MAX_ISSUE_LABELS,
   SEARCH_URL,
   ISSUES_SEARCH_URL,
   SECTIONS,
+  ACTIONS_SCOPES,
   STATE_TABS,
   STATUS_SCOPES,
   STATUS_GROUPS,
@@ -17,6 +19,8 @@ const {
   GITHUB_PR_URL,
   GITHUB_ISSUE_URL,
   GITHUB_REPO_URL,
+  GITHUB_ACTIONS_URL,
+  GITHUB_ACTION_RUN_URL,
   GITHUB_COMMIT_URL,
 } = require("./constants")
 const {
@@ -26,6 +30,7 @@ const {
   formatStatusSyncSummary,
   formatGithubRepoSlug,
   shortDirName,
+  getActionRunMeta,
   getStatusCodeMeta,
 } = require("./utils")
 const { classifyDiffLine } = require("./parsers")
@@ -431,11 +436,75 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
     ]
   }
 
+  function renderActionRows(view, runs) {
+    if (runs.length === 0) {
+      let emptyText = "No matching workflow runs."
+      if (!search.Text().trim()) {
+        if (store.actionsScope === "failed") emptyText = "No failed workflow runs."
+        else if (store.actionsScope === "running") emptyText = "No workflow runs in progress."
+        else if (store.actionsScope === "success") emptyText = "No successful workflow runs."
+        else emptyText = "No workflow runs yet."
+      }
+      return [ui.text(emptyText, { px: 10, py: 10, color: "text-weak" })]
+    }
+    const entries = runs.slice(0, store.visible).map((run, index) => {
+      const meta = getActionRunMeta(run)
+      const title = run.displayTitle || run.name || run.workflowName || "Workflow run"
+      const runUrl = String(run.url || "")
+      const canOpen = GITHUB_ACTION_RUN_URL.test(runUrl)
+      const shortSha = run.headSha ? String(run.headSha).slice(0, 7) : ""
+      const dateStr = formatCommitDate(run.updatedAt || run.createdAt)
+      const metaParts = []
+      if (run.workflowName && run.workflowName !== title) metaParts.push(run.workflowName)
+      if (Number.isFinite(run.number)) metaParts.push(`#${run.number}`)
+      metaParts.push(meta.label)
+      if (run.headBranch) metaParts.push(run.headBranch)
+      if (run.event) metaParts.push(run.event)
+      if (shortSha) metaParts.push(shortSha)
+      if (dateStr) metaParts.push(dateStr)
+      const rowKey = run.databaseId ? `action-${run.databaseId}` : `action-${run.number || index}-${shortSha}`
+      return ui.frame({ key: rowKey, gap: 3, px: 10, py: 8, border: "border-weak", borderSides: [1, 0, 0, 0] }, [
+        ui.row({ gap: 6, align: "center" }, [
+          ui.icon(meta.icon, { size: 15, color: meta.color }),
+          canOpen
+            ? ui.button({
+                text: title,
+                label: `${title}, ${meta.label}`,
+                help: `${title} — open run on GitHub`,
+                minW: 0,
+                variant: "ghost",
+                onPress: view.Handler(() => {
+                  if (GITHUB_ACTION_RUN_URL.test(runUrl)) {
+                    System.OpenExternal(runUrl)
+                  }
+                }),
+              })
+            : ui.text(title, { minW: 0, grow: 1, weight: "medium", wrap: true }),
+        ]),
+        ui.text(metaParts.join(" · "), {
+          pl: 21, size: 12, color: "text-weak", wrap: true,
+        }),
+      ])
+    })
+    if (store.visible < runs.length) {
+      entries.push(ui.button({
+        key: "show-more-actions",
+        text: "Show more",
+        onPress: view.Handler(() => {
+          store.visible += PAGE_SIZE
+          changed.Fire()
+        }),
+      }))
+    }
+    return entries
+  }
+
   function renderPanel(view) {
-    const { state, issueState, statusState, gitState, activeSection } = store
+    const { state, issueState, statusState, gitState, actionsState, activeSection } = store
     const isGitTab = activeSection === "git"
     const isStatusTab = activeSection === "status"
     const isIssuesTab = activeSection === "issues"
+    const isActionsTab = activeSection === "actions"
     const query = search.Text().trim().toLowerCase()
     const tabs = state.tabs
     const issueTabs = issueState.tabs
@@ -459,6 +528,19 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
     const matchingCommits = (scope) => (gitState.commits?.[scope] || []).filter((commit) =>
       `${commit.subject} ${commit.shortHash} ${commit.hash} ${commit.author} ${commit.refs}`.toLowerCase().includes(query),
     )
+    const actionsReady = actionsState.status === "ready"
+    const matchingActions = (actionsReady && Array.isArray(actionsState.runs) ? actionsState.runs : []).filter((run) => {
+      const meta = getActionRunMeta(run)
+      return `${run.displayTitle || ""} ${run.name || ""} ${run.workflowName || ""} ${run.headBranch || ""} ${run.headSha || ""} ${run.event || ""} ${meta.label} #${run.number || ""}`
+        .toLowerCase()
+        .includes(query)
+    })
+    const actionBuckets = {
+      all: matchingActions,
+      failed: matchingActions.filter((run) => getActionRunMeta(run).bucket === "failed"),
+      running: matchingActions.filter((run) => getActionRunMeta(run).bucket === "running"),
+      success: matchingActions.filter((run) => getActionRunMeta(run).bucket === "success"),
+    }
     const openRows = matching("open")
     const closedRows = matching("closed")
     const openIssueRows = matchingIssues("open")
@@ -506,6 +588,22 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
         const rows = store.gitScope === "local" ? localCommits : remoteCommits
         content = renderCommitRows(view, rows)
       }
+    } else if (isActionsTab) {
+      if (actionsState.status === "no-workspace") {
+        content = [ui.text("Open a workspace folder to view its GitHub Actions.", { px: 10, py: 10, color: "text-weak" })]
+      } else if (actionsState.status === "no-github-repo") {
+        content = [ui.text("Current workspace does not have a GitHub remote.", { px: 10, py: 10, color: "text-weak" })]
+      } else if (actionsState.status === "idle" || actionsState.status === "loading") {
+        content = [ui.text("Loading GitHub Actions…", { px: 10, py: 10 })]
+      } else if (actionsState.status === "error") {
+        content = [
+          ui.text("Could not load GitHub Actions.", { px: 10, pt: 10 }),
+          ui.text(actionsState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
+        ]
+      } else if (actionsReady) {
+        const rows = actionBuckets[store.actionsScope] || actionBuckets.all
+        content = renderActionRows(view, rows)
+      }
     } else if (isIssuesTab) {
       if (issueState.status === "idle" || issueState.status === "loading") {
         content = [ui.text("Loading issues…", { px: 10, py: 10 })]
@@ -537,34 +635,45 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
       ? statusState.status === "loading"
       : isGitTab
         ? gitState.status === "loading"
-        : isIssuesTab
-          ? issueState.status === "loading"
-          : state.status === "loading"
+        : isActionsTab
+          ? actionsState.status === "loading"
+          : isIssuesTab
+            ? issueState.status === "loading"
+            : state.status === "loading"
     const headerTitle = isStatusTab
       ? "Git status"
       : isGitTab
         ? "Git log"
-        : isIssuesTab
-          ? "Authored issues"
-          : "Authored by me"
+        : isActionsTab
+          ? "GitHub Actions"
+          : isIssuesTab
+            ? "Authored issues"
+            : "Authored by me"
     const headerGithubUrl = isStatusTab && statusState.githubRepoUrl
       ? statusState.githubRepoUrl
       : isGitTab && gitState.githubRepoUrl
         ? gitState.githubRepoUrl
-        : isIssuesTab
-          ? ISSUES_SEARCH_URL
-          : SEARCH_URL
+        : isActionsTab && actionsState.githubRepoUrl
+          ? `${actionsState.githubRepoUrl}/actions`
+          : isIssuesTab
+            ? ISSUES_SEARCH_URL
+            : SEARCH_URL
     const headerGithubLabel = (isStatusTab && statusState.githubRepoUrl) || (isGitTab && gitState.githubRepoUrl)
       ? "View repository on GitHub"
-      : isIssuesTab
-        ? "View authored issues on GitHub"
-        : "View authored PRs on GitHub"
+      : isActionsTab && actionsState.githubRepoUrl
+        ? "View Actions on GitHub"
+        : isIssuesTab
+          ? "View authored issues on GitHub"
+          : "View authored PRs on GitHub"
     const rawFooterRepoUrl =
       (isStatusTab && statusState.status === "ready" && statusState.directory === store.activeDir
         ? statusState.githubRepoUrl
         : null) ||
       (isGitTab && gitState.status === "ready" && gitState.directory === store.activeDir
         ? gitState.githubRepoUrl
+        : null) ||
+      (isActionsTab && actionsState.status === "ready" && actionsState.directory === store.activeDir
+        ? actionsState.githubRepoUrl
         : null) ||
       (store.repoInfo?.directory === store.activeDir ? store.repoInfo?.githubRepoUrl : null)
     const footerGithubRepoUrl = rawFooterRepoUrl && GITHUB_REPO_URL.test(rawFooterRepoUrl)
@@ -575,23 +684,29 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
       ? false
       : isGitTab
         ? gitState.status === "ready" && gitState.limited?.[store.gitScope]
-        : isIssuesTab
-          ? Boolean(issueState.limited)
-          : Boolean(state.limited)
+        : isActionsTab
+          ? actionsReady && Boolean(actionsState.limited)
+          : isIssuesTab
+            ? Boolean(issueState.limited)
+            : Boolean(state.limited)
     const searchLabel = isStatusTab
       ? "Filter changed files"
       : isGitTab
         ? "Filter commits"
-        : isIssuesTab
-          ? "Filter issues"
-          : "Filter pull requests"
+        : isActionsTab
+          ? "Filter workflow runs"
+          : isIssuesTab
+            ? "Filter issues"
+            : "Filter pull requests"
     const searchPlaceholder = isStatusTab
       ? "Filter by path or status (e.g. modified, staged, untracked)"
       : isGitTab
         ? "Filter by message, hash, author, or ref"
-        : isIssuesTab
-          ? "Filter by title, repository, #number, author, or label"
-          : "Filter by title, repository, or #number"
+        : isActionsTab
+          ? "Filter by workflow, title, branch, event, sha, or status"
+          : isIssuesTab
+            ? "Filter by title, repository, #number, author, or label"
+            : "Filter by title, repository, or #number"
 
     const hasConflicts = Boolean(statusState.groups?.conflicts?.length) || store.statusScope === "conflicts"
     const visibleStatusScopes = STATUS_SCOPES.filter(({ id }) => id !== "conflicts" || hasConflicts)
@@ -612,6 +727,22 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
             })
           }),
         ])
+      : isActionsTab
+        ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1", wrap: true }, [
+            ...ACTIONS_SCOPES.map(({ id, label }) => {
+              const count = actionBuckets[id]?.length || 0
+              return ui.button({
+                key: `actions-scope-${id}`,
+                text: actionsReady ? `${label}  ${count}` : label,
+                pressed: store.actionsScope === id,
+                variant: store.actionsScope === id ? "neutral" : "ghost-muted",
+                onPress: view.Handler(() => {
+                  store.actionsScope = id
+                  resetVisible()
+                }),
+              })
+            }),
+          ])
       : isGitTab
         ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1" }, [
             ...GIT_SCOPES.map(({ id, label }) => {
@@ -690,7 +821,8 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
             if (
               headerGithubUrl === SEARCH_URL ||
               headerGithubUrl === ISSUES_SEARCH_URL ||
-              GITHUB_REPO_URL.test(headerGithubUrl)
+              GITHUB_REPO_URL.test(headerGithubUrl) ||
+              GITHUB_ACTIONS_URL.test(headerGithubUrl)
             ) {
               System.OpenExternal(headerGithubUrl)
             }
@@ -714,7 +846,9 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
             ? (issueTabs ? openIssueRows.length + closedIssueRows.length : null)
             : id === "status"
               ? (statusReady ? statusTotalCount : null)
-              : (gitState.status === "ready" ? (store.gitScope === "local" ? localCommits.length : remoteCommits.length) : null)
+              : id === "actions"
+                ? (actionsReady ? matchingActions.length : null)
+                : (gitState.status === "ready" ? (store.gitScope === "local" ? localCommits.length : remoteCommits.length) : null)
         return ui.button({
           key: `section-${id}`,
           text: count !== null ? `${label}  ${count}` : label,
@@ -735,6 +869,12 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
               const dir = resolveDirectory()
               if (dir !== store.activeDir || store.gitState.status === "idle") {
                 services.refreshGit(dir)
+                return
+              }
+            } else if (id === "actions") {
+              const dir = resolveDirectory()
+              if (dir !== store.activeDir || store.actionsState.status === "idle") {
+                services.refreshActions(dir)
                 return
               }
             } else if (id === "issues") {
@@ -768,9 +908,11 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
             ? `status-${store.statusScope}-${statusState.directory}`
             : isGitTab
               ? `git-${store.gitScope}-${gitState.directory}`
-              : isIssuesTab
-                ? `issues-${store.issueScope}`
-                : store.selectedTab,
+              : isActionsTab
+                ? `actions-${store.actionsScope}-${actionsState.directory}`
+                : isIssuesTab
+                  ? `issues-${store.issueScope}`
+                  : store.selectedTab,
           w: "full",
           grow: 1,
           minH: 0,
@@ -782,9 +924,11 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
             ui.text(
               isGitTab
                 ? `Showing up to ${GIT_LOG_LIMIT} recent commits.`
-                : isIssuesTab
-                  ? "Showing up to 1,000 recent issues from GitHub search."
-                  : "Showing up to 1,000 recent PRs from GitHub search.",
+                : isActionsTab
+                  ? `Showing up to ${ACTIONS_LIMIT} recent workflow runs.`
+                  : isIssuesTab
+                    ? "Showing up to 1,000 recent issues from GitHub search."
+                    : "Showing up to 1,000 recent PRs from GitHub search.",
               { color: "text-weak" },
             ),
           ]

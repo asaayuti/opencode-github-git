@@ -1,14 +1,17 @@
 const {
   PAGE_SIZE,
   SEARCH_LIMIT,
+  ACTIONS_LIMIT,
   GIT_LOG_LIMIT,
   GIT_LOG_FORMAT,
   GIT_ENV,
 } = require("./constants")
 const {
   parseGithubRepoUrl,
+  formatGithubRepoSlug,
   createEmptyGitState,
   createEmptyStatusState,
+  createEmptyActionsState,
   findStatusEntryByKey,
 } = require("./utils")
 const {
@@ -25,11 +28,13 @@ function createDataServices({ Process, store, changed, resolveDirectory }) {
   let diffReqId = 0
   let gitReqId = 0
   let repoReqId = 0
+  let actionsReqId = 0
   let prInFlight = false
   let issuesInFlight = false
   let statusInFlight = false
   let gitInFlight = false
   let repoInFlight = false
+  let actionsInFlight = false
 
   function runGit(dir, args, timeout = 15) {
     return Process.RunAsync({
@@ -46,9 +51,11 @@ function createDataServices({ Process, store, changed, resolveDirectory }) {
     statusReqId += 1
     diffReqId += 1
     repoReqId += 1
+    actionsReqId += 1
     statusInFlight = false
     gitInFlight = false
     repoInFlight = false
+    actionsInFlight = false
   }
 
   function syncRepoInfo(dir, githubRepoUrl) {
@@ -604,9 +611,94 @@ function createDataServices({ Process, store, changed, resolveDirectory }) {
     })
   }
 
+  function refreshActions(targetDir, options) {
+    const silent = Boolean(options?.silent)
+    const dir = resolveDirectory(targetDir)
+    store.activeDir = dir
+    if (!dir) {
+      actionsReqId += 1
+      actionsInFlight = false
+      store.actionsState = { status: "no-workspace", directory: "", githubRepoUrl: null }
+      changed.Fire()
+      return
+    }
+    if (silent && (actionsInFlight || store.actionsState.status === "loading")) return
+    const reqId = ++actionsReqId
+    actionsInFlight = true
+    const hadReady = store.actionsState.directory === dir && store.actionsState.status === "ready"
+    if (!silent || !hadReady) {
+      store.actionsState = {
+        ...(store.actionsState.directory === dir ? store.actionsState : createEmptyActionsState(dir)),
+        status: "loading",
+        directory: dir,
+      }
+      changed.Fire()
+    }
+    task.spawn(async () => {
+      try {
+        let githubRepoUrl =
+          store.repoInfo?.directory === dir && store.repoInfo?.status === "ready"
+            ? store.repoInfo.githubRepoUrl
+            : null
+        if (!(store.repoInfo?.directory === dir && store.repoInfo?.status === "ready")) {
+          const info = await loadRepoInfo(dir)
+          if (reqId !== actionsReqId) return
+          syncRepoInfo(dir, info.githubRepoUrl)
+          githubRepoUrl = info.githubRepoUrl
+        }
+        const slug = githubRepoUrl ? formatGithubRepoSlug(githubRepoUrl) : ""
+        if (!slug) {
+          actionsInFlight = false
+          store.actionsState = { status: "no-github-repo", directory: dir, githubRepoUrl: null }
+          changed.Fire()
+          return
+        }
+        const result = await Process.RunAsync({
+          program: "gh",
+          args: [
+            "run", "list",
+            "--repo", slug,
+            "--limit", String(ACTIONS_LIMIT),
+            "--json", "databaseId,name,workflowName,displayTitle,status,conclusion,event,headBranch,headSha,number,url,createdAt,updatedAt,startedAt",
+          ],
+          env: { GH_HOST: "github.com", GH_PROMPT_DISABLED: "1" },
+          timeout: 30,
+        })
+        if (reqId !== actionsReqId) return
+        if (!result.ok) {
+          throw new Error(String(result.stderr || result.error || "GitHub CLI failed.").trim())
+        }
+        const runs = JSON.parse(result.stdout)
+        if (!Array.isArray(runs)) throw new Error("Unexpected response from GitHub CLI.")
+        store.actionsState = {
+          status: "ready",
+          directory: dir,
+          githubRepoUrl,
+          runs,
+          limited: runs.length === ACTIONS_LIMIT,
+        }
+        actionsInFlight = false
+        if (!silent) store.visible = PAGE_SIZE
+      } catch (error) {
+        if (reqId !== actionsReqId) return
+        actionsInFlight = false
+        if (!(silent && hadReady)) {
+          store.actionsState = {
+            status: "error",
+            directory: dir,
+            githubRepoUrl: store.repoInfo?.directory === dir ? store.repoInfo.githubRepoUrl : null,
+            message: String(error.message || error).slice(0, 500),
+          }
+        }
+      }
+      changed.Fire()
+    })
+  }
+
   function refreshActiveSection(options) {
     if (store.activeSection === "status") refreshStatus(store.activeDir, options)
     else if (store.activeSection === "git") refreshGit(store.activeDir, options)
+    else if (store.activeSection === "actions") refreshActions(store.activeDir, options)
     else if (store.activeSection === "issues") refreshIssues(options)
     else refresh(options)
   }
@@ -618,6 +710,7 @@ function createDataServices({ Process, store, changed, resolveDirectory }) {
     refreshIssues,
     refreshStatus,
     refreshGit,
+    refreshActions,
     refreshRepoInfo,
     refreshActiveSection,
     loadDiff,
