@@ -14,8 +14,8 @@
     "README.id.md"
   ],
   "scripts": {
-    "build": "node scripts/build.mjs",
-    "build:check": "node scripts/build.mjs --check"
+    "bundle": "node scripts/build.mjs",
+    "bundle:check": "node scripts/build.mjs --check"
   },
   "repository": {
     "type": "git",
