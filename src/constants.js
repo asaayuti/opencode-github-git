@@ -4,6 +4,7 @@ const ACTIONS_LIMIT = 50
 const RELEASES_LIMIT = 50
 const GIT_LOG_LIMIT = 200
 const BRANCHES_LIMIT = 200
+const STASH_LIMIT = 50
 const MAX_RELEASE_NOTES_CHARS = 8000
 const PLUGIN_VERSION = typeof __OPENCODE_PLUGIN_VERSION__ === "string"
   ? __OPENCODE_PLUGIN_VERSION__
@@ -26,6 +27,8 @@ const GIT_FIELD_SEP = "\x1f"
 const GIT_RECORD_SEP = "\x1e"
 const GIT_LOG_FORMAT = `%H${GIT_FIELD_SEP}%h${GIT_FIELD_SEP}%s${GIT_FIELD_SEP}%an${GIT_FIELD_SEP}%aI${GIT_FIELD_SEP}%D${GIT_RECORD_SEP}`
 const GIT_BRANCH_FORMAT = `%(HEAD)${GIT_FIELD_SEP}%(refname)${GIT_FIELD_SEP}%(refname:short)${GIT_FIELD_SEP}%(objectname:short)${GIT_FIELD_SEP}%(upstream:short)${GIT_FIELD_SEP}%(upstream:track)${GIT_FIELD_SEP}%(committerdate:iso-strict)${GIT_FIELD_SEP}%(contents:subject)${GIT_FIELD_SEP}%(symref)${GIT_RECORD_SEP}`
+const GIT_STASH_FORMAT = `%gd${GIT_FIELD_SEP}%h${GIT_FIELD_SEP}%aI${GIT_FIELD_SEP}%s${GIT_RECORD_SEP}`
+const STASH_REF_RE = /^stash@\{\d+\}$/
 const GIT_ENV = { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }
 const SECTIONS = [
   { id: "git", label: "Git Log" },
@@ -68,6 +71,7 @@ const STATUS_SCOPES = [
   { id: "unstaged", label: "Changes" },
   { id: "untracked", label: "Untracked" },
   { id: "conflicts", label: "Conflicts" },
+  { id: "stash", label: "Stash" },
 ]
 const STATUS_GROUPS = [
   { id: "conflicts", label: "Conflicts" },
@@ -164,6 +168,7 @@ module.exports = {
   RELEASES_LIMIT,
   GIT_LOG_LIMIT,
   BRANCHES_LIMIT,
+  STASH_LIMIT,
   MAX_DIFF_LINES,
   MAX_DIFF_LINE_LENGTH,
   MAX_RELEASE_NOTES_CHARS,
@@ -174,6 +179,8 @@ module.exports = {
   GIT_RECORD_SEP,
   GIT_LOG_FORMAT,
   GIT_BRANCH_FORMAT,
+  GIT_STASH_FORMAT,
+  STASH_REF_RE,
   GIT_ENV,
   SECTIONS,
   ACTIONS_SCOPES,

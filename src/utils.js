@@ -135,6 +135,21 @@ function createEmptyBranchesState(directory) {
   }
 }
 
+function createEmptyStashState(directory) {
+  return {
+    status: "idle",
+    directory: directory || "",
+    entries: [],
+  }
+}
+
+function getStashSignature(stashState) {
+  if (!stashState || stashState.status !== "ready") return ""
+  return (stashState.entries || [])
+    .map((e) => `${e.ref}|${e.hash}|${e.date}|${e.subject}`)
+    .join("\x1e")
+}
+
 function formatBranchTrack(track) {
   if (!track) return ""
   if (track.gone) return "Upstream gone"
@@ -224,6 +239,7 @@ module.exports = {
   createEmptyActionsState,
   createEmptyReleasesState,
   createEmptyBranchesState,
+  createEmptyStashState,
   formatBranchTrack,
   isValidBranchName,
   formatGithubRepoSlug,
@@ -234,4 +250,5 @@ module.exports = {
   findStatusEntryByKey,
   getStatusSignature,
   getDiffSignature,
+  getStashSignature,
 }

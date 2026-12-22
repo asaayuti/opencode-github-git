@@ -11,6 +11,7 @@ function createGitWatcher({ Workspace, App, store, services }) {
   let pendingStatusRefresh = false
   let pendingGitRefresh = false
   let pendingBranchesRefresh = false
+  let pendingStashRefresh = false
 
   function clearDebounce() {
     if (watchDebounceTimer !== null) {
@@ -50,6 +51,7 @@ function createGitWatcher({ Workspace, App, store, services }) {
     pendingStatusRefresh = false
     pendingGitRefresh = false
     pendingBranchesRefresh = false
+    pendingStashRefresh = false
     clearDebounce()
   }
 
@@ -74,9 +76,11 @@ function createGitWatcher({ Workspace, App, store, services }) {
     const doStatus = pendingStatusRefresh
     const doGit = pendingGitRefresh
     const doBranches = pendingBranchesRefresh
+    const doStash = pendingStashRefresh
     pendingStatusRefresh = false
     pendingGitRefresh = false
     pendingBranchesRefresh = false
+    pendingStashRefresh = false
     if (doStatus && store.statusState.status !== "idle") {
       services.refreshStatus(store.activeDir, { silent: true })
     }
@@ -86,13 +90,17 @@ function createGitWatcher({ Workspace, App, store, services }) {
     if (doBranches && store.branchesState.status !== "idle") {
       services.refreshBranches(store.activeDir, { silent: true })
     }
+    if (doStash && store.stashState.status !== "idle") {
+      services.refreshStash(store.activeDir, { silent: true })
+    }
   }
 
   function scheduleRefresh(effect) {
     if (effect.status && store.statusState.status !== "idle") pendingStatusRefresh = true
     if (effect.git && store.gitState.status !== "idle") pendingGitRefresh = true
     if (effect.git && store.branchesState.status !== "idle") pendingBranchesRefresh = true
-    if (!pendingStatusRefresh && !pendingGitRefresh && !pendingBranchesRefresh) return
+    if (effect.git && store.stashState.status !== "idle") pendingStashRefresh = true
+    if (!pendingStatusRefresh && !pendingGitRefresh && !pendingBranchesRefresh && !pendingStashRefresh) return
     if (!windowVisible) return
     clearDebounce()
     watchDebounceTimer = setTimeout(() => {

@@ -8,6 +8,7 @@ const {
   RELEASES_LIMIT,
   GIT_LOG_LIMIT,
   BRANCHES_LIMIT,
+  STASH_LIMIT,
   MAX_DIFF_LINES,
   MAX_ISSUE_LABELS,
   SEARCH_URL,
@@ -50,7 +51,7 @@ const {
 } = require("./utils")
 const { classifyDiffLine } = require("./parsers")
 
-function createRenderer({ ui, System, search, branchInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange }) {
+function createRenderer({ ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange }) {
   function renderRows(view, rows) {
     if (rows.length === 0) {
       return [ui.text(`No matching ${store.selectedTab} pull requests.`, { px: 10, py: 10 })]
@@ -1054,11 +1055,209 @@ function createRenderer({ ui, System, search, branchInput, changed, store, servi
     return entries
   }
 
+  function renderStashDiffPreview(entry) {
+    const diffState = store.stashDiffState
+    const frameProps = {
+      key: `stash-diff-${entry.ref}`,
+      mt: 4,
+      ml: 18,
+      px: 8,
+      py: 6,
+      fill: "surface-1",
+      border: "border-weak",
+      borderWidth: 1,
+      radius: 6,
+    }
+    if (!diffState || diffState.ref !== entry.ref || diffState.status === "idle" || diffState.status === "loading") {
+      return ui.frame(frameProps, [
+        ui.text("Loading diff…", { size: 11, color: "text-weak" }),
+      ])
+    }
+    if (diffState.status === "error") {
+      return ui.frame(frameProps, [
+        ui.text(`Could not load diff: ${diffState.message}`, { size: 11, color: "#f85149", wrap: true }),
+      ])
+    }
+    if (diffState.note) {
+      return ui.frame(frameProps, [
+        ui.text(diffState.note, { size: 11, color: "text-weak", wrap: true }),
+      ])
+    }
+    return ui.frame({ ...frameProps, gap: 1, scrollX: true }, [
+      ...diffState.lines.map((line, idx) => {
+        const style = classifyDiffLine(line)
+        return ui.text(line === "" ? " " : line, {
+          key: `stash-diff-${entry.ref}-${idx}`,
+          size: 11,
+          mono: true,
+          color: style.color,
+          weight: style.weight,
+          selectable: true,
+          noWrap: true,
+        })
+      }),
+      ...(diffState.truncated
+        ? [ui.text(`… Showing first ${MAX_DIFF_LINES} lines.`, { pt: 4, size: 11, color: "text-weak" })]
+        : []),
+    ])
+  }
+
+  function renderStashBar(view) {
+    const statusState = store.statusState
+    if (statusState.status !== "ready") return []
+    const busy = Boolean(store.stashAction?.busy)
+    const stagedCount = statusState.groups?.staged?.length || 0
+    const unstagedCount = statusState.groups?.unstaged?.length || 0
+    const untrackedCount = statusState.groups?.untracked?.length || 0
+    const stashableCount = store.stashIncludeUntracked
+      ? stagedCount + unstagedCount + untrackedCount
+      : stagedCount + unstagedCount
+    const canSave = !busy && stashableCount > 0
+    const msg = (stashInput?.Text?.() || "").trim()
+    return [
+      ui.col({ w: "full", gap: 4, px: 8, py: 6, fill: "surface-1", border: "border-weak", borderSides: [1, 0, 0, 0] }, [
+        ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
+          ui.field({
+            key: "stash-message",
+            editor: stashInput,
+            w: "full",
+            grow: 1,
+            minW: 140,
+            label: "Stash message",
+            placeholder: "Optional stash message",
+            icon: "archive",
+            clearable: msg !== "",
+            onSubmit: view.Handler(() => services.saveStash()),
+          }),
+          ui.button({
+            key: "stash-include-untracked",
+            text: "+ Untracked",
+            size: "small",
+            pressed: Boolean(store.stashIncludeUntracked),
+            variant: store.stashIncludeUntracked ? "neutral" : "ghost-muted",
+            disabled: busy,
+            help: store.stashIncludeUntracked
+              ? "Untracked files will be included (-u)"
+              : "Click to include untracked files (-u)",
+            onPress: view.Handler(services.toggleStashIncludeUntracked),
+          }),
+          ui.button({
+            key: "stash-save",
+            text: busy ? "Working…" : "Save stash",
+            icon: "download",
+            size: "small",
+            variant: canSave ? "neutral" : "ghost-muted",
+            disabled: !canSave,
+            help: canSave
+              ? `Save ${stashableCount} changed ${stashableCount === 1 ? "file" : "files"} to stash`
+              : store.stashIncludeUntracked
+                ? "No changes to stash"
+                : "No tracked changes to stash",
+            onPress: view.Handler(() => services.saveStash()),
+          }),
+        ]),
+        ...(store.stashAction?.error
+          ? [ui.text(store.stashAction.error, { size: 11, color: "#f85149", wrap: true })]
+          : store.stashAction?.message
+            ? [ui.text(store.stashAction.message, { size: 11, color: "#3fb950", wrap: true })]
+            : []),
+      ]),
+    ]
+  }
+
+  function renderStashRows(view, entries) {
+    if (entries.length === 0) {
+      return [
+        ui.text(
+          search.Text().trim() ? "No matching stashes." : "No stashes saved.",
+          { px: 10, py: 10, color: "text-weak" },
+        ),
+      ]
+    }
+    const busy = Boolean(store.stashAction?.busy)
+    const rows = entries.slice(0, store.visible).map((entry) => {
+      const isExpanded = store.expandedStashRef === entry.ref
+      const metaParts = [entry.ref]
+      if (entry.hash) metaParts.push(entry.hash)
+      if (entry.date) metaParts.push(formatCommitDate(entry.date))
+      return ui.frame({
+        key: `stash-${entry.ref}`,
+        gap: 3,
+        px: 10,
+        py: 8,
+        border: "border-weak",
+        borderSides: [1, 0, 0, 0],
+      }, [
+        ui.row({ gap: 6, align: "center" }, [
+          ui.icon(isExpanded ? "chevron-down" : "chevron-right", { size: 13, color: "text-weak" }),
+          ui.button({
+            key: `stash-toggle-${entry.ref}`,
+            text: entry.subject,
+            label: `${entry.ref}: ${entry.subject}`,
+            help: isExpanded ? "Click to hide stash diff" : "Click to preview stash diff",
+            minW: 0,
+            grow: 1,
+            variant: "ghost",
+            onPress: view.Handler(() => services.toggleStashDiff(entry)),
+          }),
+          ui.button({
+            key: `stash-apply-${entry.ref}`,
+            text: "Apply",
+            size: "small",
+            variant: "ghost",
+            disabled: busy,
+            help: `Apply ${entry.ref} and keep it in stash`,
+            onPress: view.Handler(() => services.applyStash(entry)),
+          }),
+          ui.button({
+            key: `stash-pop-${entry.ref}`,
+            text: "Pop",
+            size: "small",
+            variant: "ghost",
+            disabled: busy,
+            help: `Apply ${entry.ref} and remove it from stash`,
+            onPress: view.Handler(() => services.popStash(entry)),
+          }),
+          ui.iconButton({
+            key: `stash-drop-${entry.ref}`,
+            icon: "trash",
+            size: "small",
+            variant: "ghost",
+            label: `Drop ${entry.ref}`,
+            help: `Permanently delete ${entry.ref}`,
+            disabled: busy,
+            onPress: view.Handler(() => services.dropStash(entry)),
+          }),
+        ]),
+        ui.text(metaParts.join(" · "), {
+          pl: 19,
+          size: 12,
+          mono: true,
+          color: "text-weak",
+          wrap: true,
+        }),
+        ...(isExpanded ? [renderStashDiffPreview(entry)] : []),
+      ])
+    })
+    if (store.visible < entries.length) {
+      rows.push(ui.button({
+        key: "show-more-stashes",
+        text: "Show more",
+        onPress: view.Handler(() => {
+          store.visible += PAGE_SIZE
+          changed.Fire()
+        }),
+      }))
+    }
+    return rows
+  }
+
   function renderPanel(view) {
-    const { state, issueState, statusState, gitState, branchesState, actionsState, releasesState, activeSection } = store
+    const { state, issueState, statusState, stashState, gitState, branchesState, actionsState, releasesState, activeSection } = store
     const isGitTab = activeSection === "git"
     const isBranchesTab = activeSection === "branches"
     const isStatusTab = activeSection === "status"
+    const isStashScope = isStatusTab && store.statusScope === "stash"
     const isIssuesTab = activeSection === "issues"
     const isActionsTab = activeSection === "actions"
     const isReleasesTab = activeSection === "releases"
@@ -1150,12 +1349,29 @@ function createRenderer({ ui, System, search, branchInput, changed, store, servi
       filteredStatus.staged.length +
       filteredStatus.unstaged.length +
       filteredStatus.untracked.length
+    const stashReady = stashState.status === "ready"
+    const filteredStashes = (stashReady && Array.isArray(stashState.entries) ? stashState.entries : []).filter((entry) =>
+      `${entry.ref} ${entry.hash} ${entry.subject} stash`.toLowerCase().includes(query),
+    )
     const localCommits = gitState.status === "ready" ? matchingCommits("local") : []
     const remoteCommits = gitState.status === "ready" ? matchingCommits("remote") : []
 
     let content = [ui.text("Loading pull requests…", { px: 10, py: 10 })]
     if (isStatusTab) {
-      if (statusState.status === "no-workspace") {
+      if (isStashScope) {
+        if (stashState.status === "no-workspace") {
+          content = [ui.text("Open a workspace folder to view its Git stash.", { px: 10, py: 10, color: "text-weak" })]
+        } else if (stashState.status === "idle" || stashState.status === "loading") {
+          content = [ui.text("Loading stashes…", { px: 10, py: 10 })]
+        } else if (stashState.status === "error") {
+          content = [
+            ui.text("Could not load Git stash.", { px: 10, pt: 10 }),
+            ui.text(stashState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
+          ]
+        } else if (stashReady) {
+          content = renderStashRows(view, filteredStashes)
+        }
+      } else if (statusState.status === "no-workspace") {
         content = [ui.text("Open a workspace folder to view its Git status.", { px: 10, py: 10, color: "text-weak" })]
       } else if (statusState.status === "idle" || statusState.status === "loading") {
         content = [ui.text("Loading Git status…", { px: 10, py: 10 })]
@@ -1259,7 +1475,7 @@ function createRenderer({ ui, System, search, branchInput, changed, store, servi
     }
 
     const isRefreshing = isStatusTab
-      ? statusState.status === "loading"
+      ? (isStashScope ? stashState.status === "loading" : statusState.status === "loading")
       : isGitTab
         ? gitState.status === "loading"
         : isBranchesTab
@@ -1335,7 +1551,7 @@ function createRenderer({ ui, System, search, branchInput, changed, store, servi
       ? `Project version from ${activeRepoInfo.projectVersionSource || "project"}: ${activeRepoInfo.projectVersion}`
       : ""
     const showLimitNote = isStatusTab
-      ? false
+      ? (isStashScope && stashReady && Boolean(stashState.limited))
       : isGitTab
         ? gitState.status === "ready" && gitState.limited?.[store.gitScope]
         : isBranchesTab
@@ -1348,7 +1564,7 @@ function createRenderer({ ui, System, search, branchInput, changed, store, servi
                 ? Boolean(issueState.limited)
                 : Boolean(state.limited)
     const searchLabel = isStatusTab
-      ? "Filter changed files"
+      ? (isStashScope ? "Filter stashes" : "Filter changed files")
       : isGitTab
         ? "Filter commits"
         : isBranchesTab
@@ -1361,7 +1577,7 @@ function createRenderer({ ui, System, search, branchInput, changed, store, servi
                 ? "Filter issues"
                 : "Filter pull requests"
     const searchPlaceholder = isStatusTab
-      ? "Filter by path or status (e.g. modified, staged, untracked)"
+      ? (isStashScope ? "Filter by ref, message, or hash" : "Filter by path or status (e.g. modified, staged, untracked)")
       : isGitTab
         ? "Filter by message, hash, author, or ref"
         : isBranchesTab
@@ -1388,55 +1604,73 @@ function createRenderer({ ui, System, search, branchInput, changed, store, servi
     const subTabRow = isStatusTab
       ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1", wrap: true }, [
           ...visibleStatusScopes.map(({ id, label }) => {
-            const count = id === "all" ? statusTotalCount : filteredStatus[id].length
+            const isStashItem = id === "stash"
+            const count = isStashItem
+              ? filteredStashes.length
+              : id === "all"
+                ? statusTotalCount
+                : filteredStatus[id].length
+            const isReady = isStashItem ? stashReady : statusReady
             return ui.button({
               key: `status-scope-${id}`,
-              text: statusReady ? `${label}  ${count}` : label,
+              text: isReady ? `${label}  ${count}` : label,
               pressed: store.statusScope === id,
               variant: store.statusScope === id ? "neutral" : "ghost-muted",
               onPress: view.Handler(() => {
                 store.statusScope = id
-                resetVisible()
+                store.visible = PAGE_SIZE
+                if (id === "stash") {
+                  const dir = resolveDirectory()
+                  if (dir !== store.activeDir || store.stashState.status === "idle") {
+                    services.refreshStash(dir)
+                    return
+                  }
+                }
+                changed.Fire()
               }),
             })
           }),
-          ui.spacer({ grow: 1 }),
-          ui.button({
-            key: "status-discard-all",
-            text: "Discard all",
-            icon: "arrow-undo-down",
-            size: "small",
-            variant: "ghost",
-            disabled: gitActionBusy || !statusReady || rawDiscardableTotal === 0,
-            help: rawDiscardableTotal > 0
-              ? "Discard all unstaged and untracked changes (with confirmation)"
-              : "No unstaged or untracked changes to discard",
-            onPress: view.Handler(services.discardAll),
-          }),
-          ui.button({
-            key: "status-stage-all",
-            text: "Stage all",
-            icon: "plus",
-            size: "small",
-            variant: "ghost",
-            disabled: gitActionBusy || !statusReady || rawUnstagedTotal === 0,
-            help: rawUnstagedTotal > 0
-              ? "Stage all changes (git add -A)"
-              : "No changes to stage",
-            onPress: view.Handler(services.stageAll),
-          }),
-          ...(statusReady && rawStagedTotal > 0
+          ...(!isStashScope
             ? [
+                ui.spacer({ grow: 1 }),
                 ui.button({
-                  key: "status-unstage-all",
-                  text: "Unstage all",
-                  icon: "minus",
+                  key: "status-discard-all",
+                  text: "Discard all",
+                  icon: "arrow-undo-down",
                   size: "small",
                   variant: "ghost",
-                  disabled: gitActionBusy,
-                  help: "Unstage all staged changes",
-                  onPress: view.Handler(services.unstageAll),
+                  disabled: gitActionBusy || !statusReady || rawDiscardableTotal === 0,
+                  help: rawDiscardableTotal > 0
+                    ? "Discard all unstaged and untracked changes (with confirmation)"
+                    : "No unstaged or untracked changes to discard",
+                  onPress: view.Handler(services.discardAll),
                 }),
+                ui.button({
+                  key: "status-stage-all",
+                  text: "Stage all",
+                  icon: "plus",
+                  size: "small",
+                  variant: "ghost",
+                  disabled: gitActionBusy || !statusReady || rawUnstagedTotal === 0,
+                  help: rawUnstagedTotal > 0
+                    ? "Stage all changes (git add -A)"
+                    : "No changes to stage",
+                  onPress: view.Handler(services.stageAll),
+                }),
+                ...(statusReady && rawStagedTotal > 0
+                  ? [
+                      ui.button({
+                        key: "status-unstage-all",
+                        text: "Unstage all",
+                        icon: "minus",
+                        size: "small",
+                        variant: "ghost",
+                        disabled: gitActionBusy,
+                        help: "Unstage all staged changes",
+                        onPress: view.Handler(services.unstageAll),
+                      }),
+                    ]
+                  : []),
               ]
             : []),
         ])
@@ -1680,7 +1914,8 @@ function createRenderer({ ui, System, search, branchInput, changed, store, servi
       ui.frame({ w: "full", grow: 1, minH: 0, border: "border-weak", borderWidth: 1 }, [
         subTabRow,
         ...(isStatusTab ? renderStatusMeta() : []),
-        ...(isStatusTab ? renderCommitBox(view) : []),
+        ...(isStatusTab && !isStashScope ? renderCommitBox(view) : []),
+        ...(isStashScope ? renderStashBar(view) : []),
         ...(isBranchesTab ? renderBranchesMeta() : []),
         ...(isBranchesTab ? renderCreateBranchBar(view) : []),
         ...(isGitTab ? renderGitMeta() : []),
@@ -1707,8 +1942,10 @@ function createRenderer({ ui, System, search, branchInput, changed, store, servi
       ...(showLimitNote
         ? [
             ui.text(
-              isGitTab
-                ? `Showing up to ${GIT_LOG_LIMIT} recent commits.`
+              isStashScope
+                ? `Showing up to ${STASH_LIMIT} recent stashes.`
+                : isGitTab
+                  ? `Showing up to ${GIT_LOG_LIMIT} recent commits.`
                 : isBranchesTab
                   ? `Showing up to ${BRANCHES_LIMIT} local and ${BRANCHES_LIMIT} remote branches.`
                   : isActionsTab

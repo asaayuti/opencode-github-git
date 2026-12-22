@@ -8,6 +8,7 @@ const {
   createEmptyActionsState,
   createEmptyReleasesState,
   createEmptyBranchesState,
+  createEmptyStashState,
 } = require("./utils")
 const { createDataServices } = require("./services")
 const { createGitWatcher } = require("./watchers")
@@ -39,10 +40,12 @@ module.exports = plugin.defineWindow((ctx) => {
   const changed = ctx.CreateSignal()
   const search = ctx.CreateEditor("")
   const branchInput = ctx.CreateEditor("")
+  const stashInput = ctx.CreateEditor("")
   const store = {
     state: { status: "idle" },
     issueState: { status: "idle" },
     statusState: createEmptyStatusState(""),
+    stashState: createEmptyStashState(""),
     gitState: createEmptyGitState(""),
     branchesState: createEmptyBranchesState(""),
     actionsState: createEmptyActionsState(""),
@@ -50,8 +53,12 @@ module.exports = plugin.defineWindow((ctx) => {
     repoInfo: createEmptyRepoInfo(""),
     gitAction: { busy: false, kind: null, error: null, message: null },
     branchAction: { busy: false, error: null, message: null },
+    stashAction: { busy: false, error: null, message: null },
+    stashIncludeUntracked: true,
     expandedDiffKey: null,
     diffState: { key: null, status: "idle" },
+    expandedStashRef: null,
+    stashDiffState: { ref: null, status: "idle" },
     expandedReleaseTag: null,
     releaseDetails: {},
     activeSection: "git",
@@ -94,6 +101,7 @@ module.exports = plugin.defineWindow((ctx) => {
     Layout,
     Dialog,
     branchInput,
+    stashInput,
     store,
     changed,
     resolveDirectory,
@@ -109,6 +117,7 @@ module.exports = plugin.defineWindow((ctx) => {
     System,
     search,
     branchInput,
+    stashInput,
     changed,
     store,
     services,
@@ -127,13 +136,17 @@ module.exports = plugin.defineWindow((ctx) => {
     store.gitState = createEmptyGitState(nextDir)
     store.branchesState = createEmptyBranchesState(nextDir)
     store.statusState = createEmptyStatusState(nextDir)
+    store.stashState = createEmptyStashState(nextDir)
     store.actionsState = createEmptyActionsState(nextDir)
     store.releasesState = createEmptyReleasesState(nextDir)
     store.repoInfo = createEmptyRepoInfo(nextDir)
     store.gitAction = { busy: false, kind: null, error: null, message: null }
     store.branchAction = { busy: false, error: null, message: null }
+    store.stashAction = { busy: false, error: null, message: null }
     store.expandedDiffKey = null
     store.diffState = { key: null, status: "idle" }
+    store.expandedStashRef = null
+    store.stashDiffState = { ref: null, status: "idle" }
     store.expandedReleaseTag = null
     store.releaseDetails = {}
     if (store.activeSection === "git") {
@@ -145,6 +158,7 @@ module.exports = plugin.defineWindow((ctx) => {
     } else if (store.activeSection === "status") {
       store.visible = PAGE_SIZE
       task.spawn(() => services.refreshStatus(nextDir))
+      task.spawn(() => services.refreshStash(nextDir))
     } else if (store.activeSection === "actions") {
       store.visible = PAGE_SIZE
       task.spawn(() => services.refreshActions(nextDir))
@@ -158,6 +172,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
   search.Changed.Connect(resetVisible)
   branchInput.Changed.Connect(() => changed.Fire())
+  stashInput.Changed.Connect(() => changed.Fire())
 
   const routedConn = Sessions?.RoutedChanged?.Connect?.((session) => {
     const didChange = syncDirectory(session?.directory)

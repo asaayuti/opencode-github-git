@@ -4,6 +4,7 @@ const {
   GIT_FIELD_SEP,
   GIT_RECORD_SEP,
   GIT_HISTORY_FILES,
+  STASH_REF_RE,
 } = require("./constants")
 
 function normalizeWatchPath(rawPath) {
@@ -350,6 +351,26 @@ function parseGitBranches(output, remoteNames) {
   return { local, remote, currentBranch }
 }
 
+function parseGitStashList(output) {
+  const text = String(output || "")
+  if (!text.trim()) return []
+  const entries = []
+  for (const record of text.split(GIT_RECORD_SEP)) {
+    const trimmed = record.replace(/^\r?\n+/, "")
+    if (!trimmed) continue
+    const [ref, hash, date, subject] = trimmed.split(GIT_FIELD_SEP)
+    const cleanRef = (ref || "").trim()
+    if (!cleanRef || !STASH_REF_RE.test(cleanRef)) continue
+    entries.push({
+      ref: cleanRef,
+      hash: (hash || "").trim(),
+      date: (date || "").trim(),
+      subject: (subject || "(no message)").trim(),
+    })
+  }
+  return entries
+}
+
 module.exports = {
   normalizeWatchPath,
   classifyGitInnerPath,
@@ -363,4 +384,5 @@ module.exports = {
   parsePluginTomlMeta,
   parseUpstreamTrack,
   parseGitBranches,
+  parseGitStashList,
 }
