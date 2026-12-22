@@ -254,53 +254,6 @@ function parseProjectVersion(fileName, text) {
   return ""
 }
 
-function parseOpenCodeJsonText(stdout) {
-  const chunks = []
-  let error = ""
-  const lines = String(stdout || "").split(/\r?\n/)
-  for (const rawLine of lines) {
-    const line = rawLine.trim()
-    if (!line || !line.startsWith("{")) continue
-    try {
-      const event = JSON.parse(line)
-      if (event?.type === "text" && typeof event?.part?.text === "string") {
-        chunks.push(event.part.text)
-      } else if (event?.type === "error") {
-        error = String(
-          event?.error?.data?.message ||
-          event?.error?.message ||
-          event?.message ||
-          "AI command failed.",
-        ).trim()
-      }
-    } catch {
-      // Ignore non-JSON diagnostic lines.
-    }
-  }
-  return { text: chunks.join(""), error }
-}
-
-function sanitizeCommitMessage(rawText) {
-  let text = String(rawText || "").trim()
-  if (!text) return ""
-  const fenceMatch = text.match(/^```(?:\w+)?\s*\n([\s\S]*?)\n?```$/)
-  if (fenceMatch) text = fenceMatch[1].trim()
-  const lines = text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-  if (lines.length === 0) return ""
-  let subject = lines[0].replace(/^(?:commit\s+message|message)\s*:\s*/i, "").trim()
-  if (
-    (subject.startsWith("\"") && subject.endsWith("\"")) ||
-    (subject.startsWith("'") && subject.endsWith("'")) ||
-    (subject.startsWith("`") && subject.endsWith("`"))
-  ) {
-    subject = subject.slice(1, -1).trim()
-  }
-  return subject.slice(0, 200)
-}
-
 module.exports = {
   normalizeWatchPath,
   classifyGitInnerPath,
@@ -311,6 +264,4 @@ module.exports = {
   classifyDiffLine,
   parseDiffPreview,
   parseProjectVersion,
-  parseOpenCodeJsonText,
-  sanitizeCommitMessage,
 }

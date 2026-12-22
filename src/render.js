@@ -41,7 +41,7 @@ const {
 } = require("./utils")
 const { classifyDiffLine } = require("./parsers")
 
-function createRenderer({ ui, System, search, commitEditor, changed, store, services, resolveDirectory, resetVisible }) {
+function createRenderer({ ui, System, search, changed, store, services, resolveDirectory, resetVisible }) {
   function renderRows(view, rows) {
     if (rows.length === 0) {
       return [ui.text(`No matching ${store.selectedTab} pull requests.`, { px: 10, py: 10 })]
@@ -382,16 +382,14 @@ function createRenderer({ ui, System, search, commitEditor, changed, store, serv
     const statusState = store.statusState
     if (statusState.status !== "ready") return []
     const busy = Boolean(store.gitAction?.busy)
-    const isGeneratingAi = busy && store.gitAction?.kind === "ai"
-    const isPushing = busy && store.gitAction?.kind === "push"
+    const isSendingCommit = busy && store.gitAction?.kind === "commit"
+    const isSendingPush = busy && store.gitAction?.kind === "push"
     const stagedCount = statusState.groups?.staged?.length || 0
     const unstagedCount = statusState.groups?.unstaged?.length || 0
     const untrackedCount = statusState.groups?.untracked?.length || 0
     const conflictsCount = statusState.groups?.conflicts?.length || 0
-    const totalChanges = stagedCount + unstagedCount + untrackedCount + conflictsCount
-    const commitText = commitEditor?.Text?.() || ""
-    const canCommit = !busy && stagedCount > 0 && conflictsCount === 0 && commitText.trim() !== ""
-    const canGenerateAi = !busy && totalChanges > 0
+    const totalChanges = stagedCount + unstagedCount + untrackedCount
+    const canCommit = !busy && conflictsCount === 0 && totalChanges > 0
     const aheadCount = statusState.aheadBehind?.ahead || 0
     const hasUpstream = Boolean(statusState.upstream)
     const upToDate = hasUpstream && Boolean(statusState.aheadBehind) && aheadCount === 0
@@ -401,8 +399,8 @@ function createRenderer({ ui, System, search, commitEditor, changed, store, serv
       Boolean(statusState.branch) &&
       Boolean(statusState.remoteName) &&
       !upToDate
-    const pushLabel = isPushing
-      ? "Pushing…"
+    const pushLabel = isSendingPush
+      ? "Sending…"
       : aheadCount > 0
         ? `Push ↑${aheadCount}`
         : "Push"
@@ -415,69 +413,48 @@ function createRenderer({ ui, System, search, commitEditor, changed, store, serv
           : upToDate
             ? "Already up to date with upstream"
             : hasUpstream
-              ? `Push to ${statusState.upstream}`
-              : `Push and set upstream to ${statusState.remoteName}/${statusState.branch}`
-    const aiHelp = totalChanges === 0
-      ? "No changes to summarize"
-      : stagedCount > 0
-        ? "Generate commit message with AI from staged changes"
-        : "Generate commit message with AI from all changes"
+              ? `Send push prompt to session (${statusState.upstream})`
+              : `Send push prompt to session (set upstream ${statusState.remoteName}/${statusState.branch})`
     const commitHelp = conflictsCount > 0
       ? "Resolve conflicts before committing"
-      : stagedCount === 0
-        ? "Stage at least one file to commit"
-        : commitText.trim() === ""
-          ? "Enter a commit message"
-          : `Commit ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"}`
+      : totalChanges === 0
+        ? "No changes to commit"
+        : stagedCount > 0
+          ? `Send commit prompt for ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"}`
+          : `Send commit prompt for ${totalChanges} ${totalChanges === 1 ? "change" : "changes"}`
+    const summaryText = conflictsCount > 0
+      ? `${conflictsCount} ${conflictsCount === 1 ? "conflict" : "conflicts"}`
+      : stagedCount > 0
+        ? `${stagedCount} staged`
+        : totalChanges > 0
+          ? `${totalChanges} unstaged`
+          : aheadCount > 0
+            ? `${aheadCount} ahead`
+            : "Ready"
     return [
       ui.col({
         key: "status-commit-box",
         w: "full",
-        gap: 6,
+        gap: 4,
         px: 8,
         py: 6,
         fill: "surface-1",
         border: "border-weak",
         borderSides: [1, 0, 0, 0],
       }, [
-        ui.field({
-          key: "commit-message",
-          editor: commitEditor,
-          w: "full",
-          minW: 0,
-          label: "Commit message",
-          placeholder: "Commit message",
-          size: "small",
-          clearable: commitText !== "",
-          disabled: busy,
-          onSubmit: view.Handler((event) => {
-            services.commitChanges(event?.text)
-          }),
-        }),
         ui.row({ w: "full", gap: 6, align: "center" }, [
-          ui.button({
-            key: "commit-with-ai",
-            text: isGeneratingAi ? "Generating…" : "Commit with AI",
-            icon: "brain",
-            size: "small",
-            variant: "ghost",
-            loading: isGeneratingAi,
-            disabled: !canGenerateAi,
-            help: aiHelp,
-            onPress: view.Handler(services.generateCommitMessageWithAi),
-          }),
+          ui.text(summaryText, { size: 11, color: "text-weak", tabular: true }),
           ui.spacer({ grow: 1 }),
           ui.button({
             key: "commit-submit",
-            text: busy && !isGeneratingAi && !isPushing ? "Working…" : "Commit",
+            text: isSendingCommit ? "Sending…" : "Commit",
             icon: "check",
             size: "small",
             variant: "neutral",
+            loading: isSendingCommit,
             disabled: !canCommit,
             help: commitHelp,
-            onPress: view.Handler(() => {
-              services.commitChanges()
-            }),
+            onPress: view.Handler(services.commitChanges),
           }),
           ui.button({
             key: "git-push",
@@ -485,7 +462,7 @@ function createRenderer({ ui, System, search, commitEditor, changed, store, serv
             icon: "arrow-up",
             size: "small",
             variant: "ghost",
-            loading: isPushing,
+            loading: isSendingPush,
             disabled: !canPush,
             help: pushHelp,
             onPress: view.Handler(services.pushChanges),

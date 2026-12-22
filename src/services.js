@@ -3,8 +3,6 @@ const {
   SEARCH_LIMIT,
   ACTIONS_LIMIT,
   GIT_LOG_LIMIT,
-  AI_DIFF_MAX_CHARS,
-  AI_COMMIT_TIMEOUT,
   GIT_LOG_FORMAT,
   GIT_ENV,
   PROJECT_MANIFEST_FILES,
@@ -23,11 +21,9 @@ const {
   parseGitStatus,
   parseDiffPreview,
   parseProjectVersion,
-  parseOpenCodeJsonText,
-  sanitizeCommitMessage,
 } = require("./parsers")
 
-function createDataServices({ Process, Workspace, Composer, store, changed, resolveDirectory, commitEditor }) {
+function createDataServices({ Process, Workspace, Composer, Sessions, Server, Layout, store, changed, resolveDirectory }) {
   let prReqId = 0
   let issuesReqId = 0
   let statusReqId = 0
@@ -841,146 +837,132 @@ function createDataServices({ Process, Workspace, Composer, store, changed, reso
     }
   }
 
-  function commitChanges(rawMessage) {
-    if (store.gitAction?.busy) return
-    const message = String(rawMessage !== undefined ? rawMessage : (commitEditor?.Text?.() || "")).trim()
-    if (!message) {
-      store.gitAction = { busy: false, error: "Commit message is required.", message: null }
-      changed.Fire()
-      return
-    }
-    const stagedCount = store.statusState.groups?.staged?.length || 0
-    const conflictsCount = store.statusState.groups?.conflicts?.length || 0
-    if (conflictsCount > 0) {
-      store.gitAction = { busy: false, error: "Resolve conflicts before committing.", message: null }
-      changed.Fire()
-      return
-    }
-    if (stagedCount === 0) {
-      store.gitAction = { busy: false, error: "No staged changes to commit.", message: null }
-      changed.Fire()
-      return
-    }
-    runGitAction(["commit", "-m", message], {
-      refreshGitLog: true,
-      onSuccess: (res) => {
-        commitEditor?.SetText?.("")
-        const summary = String(res.stdout || "").trim().split(/\r?\n/)[0]
-        return summary ? `Committed: ${summary}` : "Committed successfully."
-      },
-    })
-  }
-
-  function generateCommitMessageWithAi() {
+  function sendPromptToSession(prompt, kind, successLabel) {
     if (store.gitAction?.busy) return
     const dir = store.statusState.repoRoot || store.activeDir
     if (!dir) return
-    const groups = store.statusState.groups || {}
-    const stagedEntries = groups.staged || []
-    const unstagedEntries = groups.unstaged || []
-    const untrackedEntries = groups.untracked || []
-    const conflictEntries = groups.conflicts || []
-    const totalChanges = stagedEntries.length + unstagedEntries.length + untrackedEntries.length + conflictEntries.length
-    if (totalChanges === 0) {
-      store.gitAction = { busy: false, kind: null, error: "No changes available to generate a commit message.", message: null }
+    const actionDir = store.activeDir
+    let session = null
+    try {
+      session = Sessions?.Routed?.()
+    } catch {}
+    if (session?.id && Server?.RequestAsync) {
+      store.gitAction = {
+        busy: true,
+        kind,
+        error: null,
+        message: kind === "push" ? "Sending push prompt…" : "Sending commit prompt…",
+      }
       changed.Fire()
+      task.spawn(async () => {
+        try {
+          const encodedId = Server.EncodeUri ? Server.EncodeUri(session.id) : encodeURIComponent(session.id)
+          const res = await Server.RequestAsync("POST", `/api/session/${encodedId}/prompt`, { text: prompt })
+          if (store.activeDir !== actionDir) return
+          if (!res?.ok) {
+            const detail = String(res?.error || res?.text || `Failed to send prompt (HTTP ${res?.status || 0}).`).trim().slice(0, 500)
+            store.gitAction = { busy: false, kind: null, error: detail, message: null }
+            changed.Fire()
+            return
+          }
+          store.gitAction = {
+            busy: false,
+            kind: null,
+            error: null,
+            message: successLabel,
+          }
+        } catch (error) {
+          if (store.activeDir !== actionDir) return
+          store.gitAction = {
+            busy: false,
+            kind: null,
+            error: String(error.message || error).slice(0, 500),
+            message: null,
+          }
+        }
+        changed.Fire()
+      })
       return
     }
-    const useStaged = stagedEntries.length > 0
-    const actionDir = store.activeDir
-    store.gitAction = {
-      busy: true,
-      kind: "ai",
-      error: null,
-      message: "Generating commit message with AI…",
-    }
-    changed.Fire()
-    task.spawn(async () => {
-      try {
-        const diffArgs = useStaged
-          ? ["diff", "--cached", "--no-color", "--no-ext-diff"]
-          : ["diff", "--no-color", "--no-ext-diff"]
-        const diffRes = await runGit(dir, diffArgs, 20)
-        if (store.activeDir !== actionDir) return
-        const fileLines = (useStaged
-          ? stagedEntries.map((entry) => `${entry.code} ${entry.origPath ? `${entry.origPath} -> ${entry.path}` : entry.path}`)
-          : [
-              ...conflictEntries.map((entry) => `${entry.code} ${entry.path}`),
-              ...unstagedEntries.map((entry) => `${entry.code} ${entry.path}`),
-              ...untrackedEntries.map((entry) => `?? ${entry.path}`),
-            ]
-        ).slice(0, 50)
-        let diffText = diffRes.ok ? String(diffRes.stdout || "") : ""
-        if (diffText.length > AI_DIFF_MAX_CHARS) {
-          diffText = `${diffText.slice(0, AI_DIFF_MAX_CHARS)}\n... [diff truncated]`
-        }
-        const scopeLabel = useStaged ? "staged" : "working-tree"
-        const prompt = [
-          `Write a concise, single-line Git commit message for the following ${scopeLabel} changes.`,
-          "Rules:",
-          "- Output ONLY the commit message line, nothing else.",
-          "- No quotes, no markdown, no code fences, no explanation.",
-          "- Use clear imperative mood (max 72 characters).",
-          "- Do not run any tools or modify any files.",
-          "",
-          "Changed files:",
-          fileLines.join("\n") || "(none)",
-          ...(diffText.trim() ? ["", "Diff:", diffText] : []),
-        ].join("\n")
-
-        let modelArg = ""
-        try {
-          const model = Composer?.Model?.()
-          if (model?.providerId && model?.modelId) {
-            modelArg = `${model.providerId}/${model.modelId}`
-          }
-        } catch {}
-
-        const args = ["run", "--archived", "--format", "json"]
-        if (modelArg) args.push("--model", modelArg)
-        args.push(prompt)
-
-        const res = await Process.RunAsync({
-          program: "opencode",
-          args,
-          cwd: dir,
-          timeout: AI_COMMIT_TIMEOUT,
-        })
-        if (store.activeDir !== actionDir) return
-        const parsed = parseOpenCodeJsonText(res.stdout)
-        if (!res.ok) {
-          const detail = String(parsed.error || res.stderr || res.error || "opencode run failed.").trim().slice(0, 500)
-          store.gitAction = { busy: false, kind: null, error: detail, message: null }
-          changed.Fire()
-          return
-        }
-        const message = sanitizeCommitMessage(parsed.text)
-        if (!message) {
-          const detail = parsed.error || "AI did not return a commit message."
-          store.gitAction = { busy: false, kind: null, error: detail, message: null }
-          changed.Fire()
-          return
-        }
-        commitEditor?.SetText?.(message)
+    try {
+      if (Composer?.Active?.() && Composer?.SetText) {
+        Composer.SetText(prompt)
+        Composer.Focus?.()
         store.gitAction = {
           busy: false,
           kind: null,
           error: null,
-          message: useStaged
-            ? "AI message generated from staged changes. Review before committing."
-            : "AI message generated from all changes. Stage files to commit.",
+          message: "Prompt placed in composer — press Enter to run.",
         }
-      } catch (error) {
-        if (store.activeDir !== actionDir) return
+        changed.Fire()
+        return
+      }
+    } catch {}
+    try {
+      if (Layout?.NewDraft) {
+        Layout.NewDraft(dir, prompt)
         store.gitAction = {
           busy: false,
           kind: null,
-          error: String(error.message || error).slice(0, 500),
-          message: null,
+          error: null,
+          message: "New draft opened — press Enter to run.",
         }
+        changed.Fire()
+        return
       }
+    } catch {}
+    store.gitAction = {
+      busy: false,
+      kind: null,
+      error: "Open a session to send this prompt.",
+      message: null,
+    }
+    changed.Fire()
+  }
+
+  function commitChanges() {
+    if (store.gitAction?.busy) return
+    const statusState = store.statusState
+    const dir = statusState.repoRoot || store.activeDir
+    if (!dir || statusState.status !== "ready") return
+    const groups = statusState.groups || {}
+    const stagedEntries = groups.staged || []
+    const unstagedEntries = groups.unstaged || []
+    const untrackedEntries = groups.untracked || []
+    const conflictEntries = groups.conflicts || []
+    if (conflictEntries.length > 0) {
+      store.gitAction = { busy: false, kind: null, error: "Resolve conflicts before committing.", message: null }
       changed.Fire()
-    })
+      return
+    }
+    const totalChanges = stagedEntries.length + unstagedEntries.length + untrackedEntries.length
+    if (totalChanges === 0) {
+      store.gitAction = { busy: false, kind: null, error: "No changes to commit.", message: null }
+      changed.Fire()
+      return
+    }
+    const useStaged = stagedEntries.length > 0
+    const fileLines = (useStaged
+      ? stagedEntries.map((entry) => `- ${entry.code} ${entry.origPath ? `${entry.origPath} -> ${entry.path}` : entry.path}`)
+      : [
+          ...unstagedEntries.map((entry) => `- ${entry.code} ${entry.path}`),
+          ...untrackedEntries.map((entry) => `- ?? ${entry.path}`),
+        ]
+    ).slice(0, 50)
+    const prompt = useStaged
+      ? [
+          `In ${dir}, review the currently staged Git changes (git diff --cached), write a concise commit message, and run git commit. Do NOT push.`,
+          "",
+          "Staged files:",
+          ...fileLines,
+        ].join("\n")
+      : [
+          `In ${dir}, review the current Git changes (git status and git diff), stage the relevant changes, write a concise commit message, and run git commit. Do NOT push.`,
+          "",
+          "Changed files:",
+          ...fileLines,
+        ].join("\n")
+    sendPromptToSession(prompt, "commit", "Commit prompt sent to session.")
   }
 
   function pushChanges() {
@@ -1006,51 +988,11 @@ function createDataServices({ Process, Workspace, Composer, store, changed, reso
     const settingUpstream = !statusState.upstream
     const remoteName = statusState.remoteName
     const branch = statusState.branch
-    const args = settingUpstream
-      ? ["push", "-u", remoteName, branch]
-      : ["push"]
-    const targetLabel = settingUpstream ? `${remoteName}/${branch}` : statusState.upstream
-    const actionDir = store.activeDir
-    store.gitAction = {
-      busy: true,
-      kind: "push",
-      error: null,
-      message: `Pushing to ${targetLabel}…`,
-    }
-    changed.Fire()
-    task.spawn(async () => {
-      try {
-        const res = await runGit(dir, args, 60)
-        if (store.activeDir !== actionDir) return
-        if (!res.ok) {
-          const detail = String(res.stderr || res.stdout || res.error || "git push failed.").trim().slice(0, 500)
-          store.gitAction = { busy: false, kind: null, error: detail, message: null }
-          changed.Fire()
-          return
-        }
-        store.gitAction = {
-          busy: false,
-          kind: null,
-          error: null,
-          message: settingUpstream
-            ? `Pushed and set upstream to ${targetLabel}.`
-            : `Pushed to ${targetLabel}.`,
-        }
-        refreshStatus(actionDir, { silent: true })
-        if (store.gitState.status !== "idle") {
-          refreshGit(actionDir, { silent: true })
-        }
-      } catch (error) {
-        if (store.activeDir !== actionDir) return
-        store.gitAction = {
-          busy: false,
-          kind: null,
-          error: String(error.message || error).slice(0, 500),
-          message: null,
-        }
-      }
-      changed.Fire()
-    })
+    const aheadCount = statusState.aheadBehind?.ahead || 0
+    const prompt = settingUpstream
+      ? `In ${dir}, push branch \`${branch}\` to remote \`${remoteName}\` and set upstream (\`git push -u ${remoteName} ${branch}\`). Report the result clearly.`
+      : `In ${dir}, push branch \`${branch}\`${aheadCount > 0 ? ` (${aheadCount} ${aheadCount === 1 ? "commit" : "commits"} ahead)` : ""} to \`${statusState.upstream}\` (\`git push\`). Report the result clearly.`
+    sendPromptToSession(prompt, "push", "Push prompt sent to session.")
   }
 
   function refreshActiveSection(options) {
@@ -1083,7 +1025,6 @@ function createDataServices({ Process, Workspace, Composer, store, changed, reso
     unstageAll,
     commitChanges,
     pushChanges,
-    generateCommitMessageWithAi,
   }
 }
 

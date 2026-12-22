@@ -1,10 +1,10 @@
 id = "opencode-github-git"
 name = "GitHub & Git"
-version = "1.0.6"
+version = "1.0.7"
 contract = "1.21"
 entry = "init.js"
 description = "List your authored GitHub pull requests and issues, inspect GitHub Actions workflow runs, git status, and local/remote git logs."
-capabilities = ["process"]
+capabilities = ["process", "server-write"]
 authors = ["Ahmad Sayuti"]
 homepage = "https://github.com/asaayuti/opencode-github-git"
 license = "MIT"
