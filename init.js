@@ -4,6 +4,8 @@ const ui = require("@opencode/ui")
 const PAGE_SIZE = 30
 const SEARCH_LIMIT = 1000
 const GIT_LOG_LIMIT = 200
+const MAX_DIFF_LINES = 200
+const MAX_DIFF_LINE_LENGTH = 400
 const MAX_ISSUE_LABELS = 5
 const SEARCH_URL = "https://github.com/pulls/authored"
 const ISSUES_SEARCH_URL = "https://github.com/issues/created"
@@ -14,12 +16,36 @@ const GIT_ENV = { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }
 const SECTIONS = [
   { id: "prs", label: "PR" },
   { id: "issues", label: "Issues" },
+  { id: "status", label: "Status" },
   { id: "git", label: "Git Log" },
 ]
 const STATE_TABS = [
   { id: "open", label: "Open" },
   { id: "closed", label: "Closed" },
 ]
+const STATUS_SCOPES = [
+  { id: "all", label: "All" },
+  { id: "staged", label: "Staged" },
+  { id: "unstaged", label: "Changes" },
+  { id: "untracked", label: "Untracked" },
+  { id: "conflicts", label: "Conflicts" },
+]
+const STATUS_GROUPS = [
+  { id: "conflicts", label: "Conflicts" },
+  { id: "staged", label: "Staged" },
+  { id: "unstaged", label: "Changes" },
+  { id: "untracked", label: "Untracked" },
+]
+const STATUS_CODE_META = {
+  M: { label: "Modified", color: "#d29922" },
+  A: { label: "Added", color: "#3fb950" },
+  D: { label: "Deleted", color: "#f85149" },
+  R: { label: "Renamed", color: "#58a6ff" },
+  C: { label: "Copied", color: "#58a6ff" },
+  T: { label: "Type changed", color: "#d29922" },
+  "??": { label: "Untracked", color: "#3fb950" },
+  U: { label: "Conflict", color: "#f85149" },
+}
 const GIT_SCOPES = [
   { id: "local", label: "Local" },
   { id: "remote", label: "Remote" },
@@ -130,6 +156,165 @@ function createEmptyGitState(directory) {
   }
 }
 
+function createEmptyStatusState(directory) {
+  return {
+    status: "idle",
+    directory: directory || "",
+  }
+}
+
+function getStatusCodeMeta(code, group) {
+  if (group === "conflicts") return STATUS_CODE_META.U
+  if (group === "untracked") return STATUS_CODE_META["??"]
+  return STATUS_CODE_META[code] || { label: "Changed", color: "text-weak" }
+}
+
+function parseGitStatus(output) {
+  const tokens = String(output || "").split("\0")
+  let branch = ""
+  let detached = false
+  let initial = false
+  let upstream = ""
+  let aheadBehind = null
+  const groups = {
+    conflicts: [],
+    staged: [],
+    unstaged: [],
+    untracked: [],
+  }
+
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]
+    if (!token) continue
+    if (token.startsWith("# branch.oid ")) {
+      if (token.slice(13).trim() === "(initial)") initial = true
+    } else if (token.startsWith("# branch.head ")) {
+      const head = token.slice(14).trim()
+      if (head === "(detached)") {
+        detached = true
+        branch = ""
+      } else {
+        branch = head
+      }
+    } else if (token.startsWith("# branch.upstream ")) {
+      upstream = token.slice(18).trim()
+    } else if (token.startsWith("# branch.ab ")) {
+      const match = token.slice(12).trim().match(/^\+(\d+)\s+-(\d+)$/)
+      if (match) aheadBehind = { ahead: Number(match[1]), behind: Number(match[2]) }
+    } else if (token.startsWith("1 ")) {
+      const match = token.match(/^1 (\S{2}) \S+ \S+ \S+ \S+ \S+ \S+ ([\s\S]*)$/)
+      if (!match) continue
+      const [, xy, filePath] = match
+      if (!filePath) continue
+      const x = xy[0]
+      const y = xy[1]
+      if (x && x !== ".") {
+        groups.staged.push({ key: `staged:${filePath}`, group: "staged", code: x, path: filePath, origPath: "" })
+      }
+      if (y && y !== ".") {
+        groups.unstaged.push({ key: `unstaged:${filePath}`, group: "unstaged", code: y, path: filePath, origPath: "" })
+      }
+    } else if (token.startsWith("2 ")) {
+      const match = token.match(/^2 (\S{2}) \S+ \S+ \S+ \S+ \S+ \S+ \S+ ([\s\S]*)$/)
+      const origPath = i + 1 < tokens.length ? tokens[++i] : ""
+      if (!match) continue
+      const [, xy, filePath] = match
+      if (!filePath) continue
+      const x = xy[0]
+      const y = xy[1]
+      if (x && x !== ".") {
+        groups.staged.push({ key: `staged:${filePath}`, group: "staged", code: x, path: filePath, origPath })
+      }
+      if (y && y !== ".") {
+        groups.unstaged.push({ key: `unstaged:${filePath}`, group: "unstaged", code: y, path: filePath, origPath: "" })
+      }
+    } else if (token.startsWith("u ")) {
+      const match = token.match(/^u (\S{2}) \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ ([\s\S]*)$/)
+      if (!match) continue
+      const [, xy, filePath] = match
+      if (!filePath) continue
+      groups.conflicts.push({ key: `conflicts:${filePath}`, group: "conflicts", code: xy, path: filePath, origPath: "" })
+    } else if (token.startsWith("? ")) {
+      const filePath = token.slice(2)
+      if (!filePath) continue
+      groups.untracked.push({ key: `untracked:${filePath}`, group: "untracked", code: "??", path: filePath, origPath: "" })
+    }
+  }
+
+  const totalCount =
+    groups.conflicts.length +
+    groups.staged.length +
+    groups.unstaged.length +
+    groups.untracked.length
+
+  return {
+    branch,
+    detached,
+    initial,
+    upstream,
+    aheadBehind,
+    groups,
+    totalCount,
+  }
+}
+
+function classifyDiffLine(line) {
+  if (line.startsWith("@@")) return { color: "#58a6ff", weight: "medium" }
+  if (
+    line.startsWith("diff --git ") ||
+    line.startsWith("index ") ||
+    line.startsWith("--- ") ||
+    line.startsWith("+++ ") ||
+    line.startsWith("rename from ") ||
+    line.startsWith("rename to ") ||
+    line.startsWith("similarity index ") ||
+    line.startsWith("new file mode ") ||
+    line.startsWith("deleted file mode ") ||
+    line.startsWith("old mode ") ||
+    line.startsWith("new mode ")
+  ) {
+    return { color: "text-weak", weight: undefined }
+  }
+  if (line.startsWith("+")) return { color: "#3fb950", weight: undefined }
+  if (line.startsWith("-")) return { color: "#f85149", weight: undefined }
+  return { color: undefined, weight: undefined }
+}
+
+function parseDiffPreview(output) {
+  const raw = String(output || "")
+  if (!raw.trim()) return { lines: [], truncated: false, binary: false }
+  if (raw.includes("\0") || /^Binary files .+ differ$/m.test(raw)) {
+    return { lines: [], truncated: false, binary: true }
+  }
+  const normalized = raw.replace(/\r\n/g, "\n").replace(/\n$/, "")
+  const allLines = normalized.split("\n")
+  const truncated = allLines.length > MAX_DIFF_LINES
+  const lines = allLines.slice(0, MAX_DIFF_LINES).map((line) =>
+    line.length > MAX_DIFF_LINE_LENGTH ? `${line.slice(0, MAX_DIFF_LINE_LENGTH)}…` : line,
+  )
+  return { lines, truncated, binary: false }
+}
+
+function formatStatusSyncSummary(status) {
+  if (!status.remoteName) return "No remote"
+  if (!status.upstream) return "No upstream"
+  if (!status.aheadBehind) return ""
+  const { ahead, behind } = status.aheadBehind
+  const parts = []
+  if (ahead > 0) parts.push(`↑${ahead}`)
+  if (behind > 0) parts.push(`↓${behind}`)
+  return parts.length === 0 ? "In sync" : parts.join(" ")
+}
+
+function findStatusEntryByKey(status, key) {
+  if (!status?.groups || !key) return null
+  for (const { id } of STATUS_GROUPS) {
+    const match = status.groups[id]?.find((entry) => entry.key === key)
+    if (match) return match
+  }
+  return null
+}
+
 module.exports = plugin.defineWindow((ctx) => {
   const Process = ctx.GetService("Process")
   const Layout = ctx.GetService("Layout")
@@ -143,10 +328,16 @@ module.exports = plugin.defineWindow((ctx) => {
   let activeSection = "prs"
   let selectedTab = "open"
   let issueScope = "open"
+  let statusScope = "all"
   let gitScope = "local"
   let sortBy = "updatedAt"
   let visible = PAGE_SIZE
   let activeDir = ""
+  let statusState = createEmptyStatusState("")
+  let statusReqId = 0
+  let expandedDiffKey = null
+  let diffState = { key: null, status: "idle" }
+  let diffReqId = 0
   let gitState = createEmptyGitState("")
   let gitReqId = 0
 
@@ -173,10 +364,18 @@ module.exports = plugin.defineWindow((ctx) => {
     if (nextDir === activeDir) return false
     activeDir = nextDir
     gitReqId += 1
+    statusReqId += 1
+    diffReqId += 1
     gitState = createEmptyGitState(nextDir)
+    statusState = createEmptyStatusState(nextDir)
+    expandedDiffKey = null
+    diffState = { key: null, status: "idle" }
     if (activeSection === "git") {
       visible = PAGE_SIZE
       task.spawn(() => refreshGit(nextDir))
+    } else if (activeSection === "status") {
+      visible = PAGE_SIZE
+      task.spawn(() => refreshStatus(nextDir))
     }
     return true
   }
@@ -270,6 +469,175 @@ module.exports = plugin.defineWindow((ctx) => {
         visible = PAGE_SIZE
       } catch (error) {
         issueState = { status: "error", message: String(error.message || error).slice(0, 500) }
+      }
+      changed.Fire()
+    })
+  }
+
+  async function loadStatusData(dir) {
+    const topResult = await runGit(dir, ["rev-parse", "--show-toplevel"])
+    if (!topResult.ok) {
+      const detail = String(topResult.stderr || topResult.error || "").trim()
+      if (/not a git repository/i.test(detail)) {
+        throw new Error("Current workspace is not a Git repository.")
+      }
+      throw new Error(detail || "Could not read Git repository.")
+    }
+    const repoRoot = topResult.stdout.trim() || dir
+
+    const [statusRes, remotesRes] = await Promise.all([
+      runGit(repoRoot, ["--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch"]),
+      runGit(repoRoot, ["remote"]),
+    ])
+    if (!statusRes.ok) {
+      throw new Error(String(statusRes.stderr || statusRes.error || "Failed to read git status.").trim())
+    }
+
+    const parsed = parseGitStatus(statusRes.stdout)
+    const remotes = remotesRes.ok
+      ? remotesRes.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+      : []
+    let remoteName = ""
+    if (parsed.upstream) {
+      const slash = parsed.upstream.indexOf("/")
+      remoteName = slash > 0 ? parsed.upstream.slice(0, slash) : ""
+    }
+    if (!remoteName && remotes.length > 0) {
+      remoteName = remotes.includes("origin") ? "origin" : remotes[0]
+    }
+    const remoteUrlRes = remoteName
+      ? await runGit(repoRoot, ["remote", "get-url", remoteName])
+      : { ok: false, stdout: "" }
+    const githubRepoUrl = remoteUrlRes.ok ? parseGithubRepoUrl(remoteUrlRes.stdout) : null
+
+    return {
+      status: "ready",
+      directory: dir,
+      repoRoot,
+      remoteName,
+      githubRepoUrl,
+      ...parsed,
+    }
+  }
+
+  function loadDiff(entry, repoRoot) {
+    const dir = repoRoot || statusState.repoRoot || activeDir
+    if (!dir || !entry) return
+    const reqId = ++diffReqId
+    if (entry.group === "untracked" && entry.path.endsWith("/")) {
+      diffState = {
+        key: entry.key,
+        status: "ready",
+        lines: [],
+        truncated: false,
+        binary: false,
+        note: "Untracked directory — preview is available for individual files only.",
+      }
+      changed.Fire()
+      return
+    }
+    diffState = { key: entry.key, status: "loading" }
+    changed.Fire()
+    task.spawn(async () => {
+      try {
+        let args
+        let allowExit1 = false
+        if (entry.group === "staged") {
+          args = entry.origPath
+            ? ["--no-optional-locks", "diff", "--cached", "--no-color", "--no-ext-diff", "-M", "--", entry.origPath, entry.path]
+            : ["--no-optional-locks", "diff", "--cached", "--no-color", "--no-ext-diff", "--", entry.path]
+        } else if (entry.group === "untracked") {
+          args = ["--no-optional-locks", "diff", "--no-index", "--no-color", "--no-ext-diff", "--", "/dev/null", entry.path]
+          allowExit1 = true
+        } else {
+          args = ["--no-optional-locks", "diff", "--no-color", "--no-ext-diff", "--", entry.path]
+        }
+        const res = await runGit(dir, args, 15)
+        if (reqId !== diffReqId) return
+        const succeeded = res.ok || (allowExit1 && res.code === 1 && !res.error && !res.timedOut)
+        if (!succeeded) {
+          throw new Error(String(res.stderr || res.error || "Failed to load diff.").trim())
+        }
+        const preview = parseDiffPreview(res.stdout)
+        diffState = {
+          key: entry.key,
+          status: "ready",
+          ...preview,
+          note: preview.binary
+            ? "Binary file — no text diff available."
+            : preview.lines.length === 0
+              ? "No textual diff to display."
+              : "",
+        }
+      } catch (error) {
+        if (reqId !== diffReqId) return
+        diffState = {
+          key: entry.key,
+          status: "error",
+          message: String(error.message || error).slice(0, 500),
+        }
+      }
+      changed.Fire()
+    })
+  }
+
+  function toggleDiff(entry) {
+    if (!entry) return
+    if (expandedDiffKey === entry.key) {
+      expandedDiffKey = null
+      diffReqId += 1
+      diffState = { key: null, status: "idle" }
+      changed.Fire()
+      return
+    }
+    expandedDiffKey = entry.key
+    loadDiff(entry, statusState.repoRoot)
+  }
+
+  function refreshStatus(targetDir) {
+    const dir = resolveDirectory(targetDir)
+    activeDir = dir
+    if (!dir) {
+      statusReqId += 1
+      diffReqId += 1
+      statusState = { status: "no-workspace", directory: "" }
+      expandedDiffKey = null
+      diffState = { key: null, status: "idle" }
+      changed.Fire()
+      return
+    }
+    const reqId = ++statusReqId
+    statusState = {
+      ...(statusState.directory === dir ? statusState : createEmptyStatusState(dir)),
+      status: "loading",
+      directory: dir,
+    }
+    changed.Fire()
+    task.spawn(async () => {
+      try {
+        const next = await loadStatusData(dir)
+        if (reqId !== statusReqId) return
+        statusState = next
+        if (expandedDiffKey) {
+          const existing = findStatusEntryByKey(next, expandedDiffKey)
+          if (existing) {
+            loadDiff(existing, next.repoRoot)
+          } else {
+            expandedDiffKey = null
+            diffReqId += 1
+            diffState = { key: null, status: "idle" }
+          }
+        }
+      } catch (error) {
+        if (reqId !== statusReqId) return
+        statusState = {
+          status: "error",
+          directory: dir,
+          message: String(error.message || error).slice(0, 500),
+        }
+        expandedDiffKey = null
+        diffReqId += 1
+        diffState = { key: null, status: "idle" }
       }
       changed.Fire()
     })
@@ -673,8 +1041,218 @@ module.exports = plugin.defineWindow((ctx) => {
     ]
   }
 
+  function renderDiffPreview(entry) {
+    if (diffState.key !== entry.key || diffState.status === "idle" || diffState.status === "loading") {
+      return ui.frame({
+        key: `diff-${entry.key}`,
+        mt: 4,
+        ml: 18,
+        px: 8,
+        py: 6,
+        fill: "surface-1",
+        border: "border-weak",
+        borderWidth: 1,
+        radius: 6,
+      }, [
+        ui.text("Loading diff…", { size: 11, color: "text-weak" }),
+      ])
+    }
+    if (diffState.status === "error") {
+      return ui.frame({
+        key: `diff-${entry.key}`,
+        mt: 4,
+        ml: 18,
+        px: 8,
+        py: 6,
+        fill: "surface-1",
+        border: "border-weak",
+        borderWidth: 1,
+        radius: 6,
+      }, [
+        ui.text(`Could not load diff: ${diffState.message}`, { size: 11, color: "#f85149", wrap: true }),
+      ])
+    }
+    if (diffState.note) {
+      return ui.frame({
+        key: `diff-${entry.key}`,
+        mt: 4,
+        ml: 18,
+        px: 8,
+        py: 6,
+        fill: "surface-1",
+        border: "border-weak",
+        borderWidth: 1,
+        radius: 6,
+      }, [
+        ui.text(diffState.note, { size: 11, color: "text-weak", wrap: true }),
+      ])
+    }
+    return ui.frame({
+      key: `diff-${entry.key}`,
+      mt: 4,
+      ml: 18,
+      px: 8,
+      py: 6,
+      fill: "surface-1",
+      border: "border-weak",
+      borderWidth: 1,
+      radius: 6,
+    }, [
+      ui.col({ w: "full", gap: 1, scrollX: true }, diffState.lines.map((line, index) => {
+        const style = classifyDiffLine(line)
+        return ui.text(line || " ", {
+          key: `diff-line-${index}`,
+          size: 11,
+          mono: true,
+          noWrap: true,
+          selectable: true,
+          ...(style.color ? { color: style.color } : {}),
+          ...(style.weight ? { weight: style.weight } : {}),
+        })
+      })),
+      ...(diffState.truncated
+        ? [
+            ui.text(`… Diff truncated (showing first ${MAX_DIFF_LINES} lines).`, {
+              pt: 4,
+              size: 11,
+              color: "text-weak",
+            }),
+          ]
+        : []),
+    ])
+  }
+
+  function renderStatusEntryRow(view, entry, groupLabel) {
+    const meta = getStatusCodeMeta(entry.code, entry.group)
+    const isExpanded = expandedDiffKey === entry.key
+    const displayPath = entry.origPath ? `${entry.origPath} → ${entry.path}` : entry.path
+    return ui.frame({
+      key: entry.key,
+      gap: 2,
+      px: 10,
+      py: 6,
+      border: "border-weak",
+      borderSides: [1, 0, 0, 0],
+    }, [
+      ui.row({ gap: 6, align: "center" }, [
+        ui.icon(isExpanded ? "chevron-down" : "chevron-right", { size: 13, color: "text-weak" }),
+        ui.text(entry.code, {
+          size: 11,
+          mono: true,
+          weight: "semibold",
+          color: meta.color,
+          noWrap: true,
+        }),
+        ui.button({
+          text: displayPath,
+          label: `${groupLabel}: ${displayPath} (${meta.label})`,
+          help: isExpanded ? "Click to hide diff" : "Click to preview diff",
+          minW: 0,
+          variant: "ghost",
+          onPress: view.Handler(() => toggleDiff(entry)),
+        }),
+      ]),
+      ...(isExpanded ? [renderDiffPreview(entry)] : []),
+    ])
+  }
+
+  function renderStatusRows(view, groupedEntries) {
+    const hasQuery = Boolean(search.Text().trim())
+    const totalMatches = STATUS_GROUPS.reduce((sum, { id }) => sum + groupedEntries[id].length, 0)
+    if (totalMatches === 0) {
+      if (hasQuery) {
+        return [ui.text("No matching files.", { px: 10, py: 10, color: "text-weak" })]
+      }
+      if (statusScope === "all") {
+        return [ui.text("Working tree is clean.", { px: 10, py: 10, color: "text-weak" })]
+      }
+      const scopeLabel = STATUS_SCOPES.find((s) => s.id === statusScope)?.label?.toLowerCase() || statusScope
+      return [ui.text(`No ${scopeLabel} files.`, { px: 10, py: 10, color: "text-weak" })]
+    }
+
+    const entries = []
+    let remaining = visible
+    const groupsToRender = statusScope === "all"
+      ? STATUS_GROUPS.filter(({ id }) => groupedEntries[id].length > 0)
+      : STATUS_GROUPS.filter(({ id }) => id === statusScope)
+
+    for (const { id, label } of groupsToRender) {
+      const items = groupedEntries[id]
+      if (items.length === 0 || remaining <= 0) continue
+      if (statusScope === "all") {
+        entries.push(ui.row({
+          key: `status-group-${id}`,
+          w: "full",
+          gap: 6,
+          px: 10,
+          py: 5,
+          align: "center",
+          fill: "surface-1",
+          border: "border-weak",
+          borderSides: [1, 0, 0, 0],
+        }, [
+          ui.text(label, { size: 11, weight: "semibold", color: "text-weak" }),
+          ui.text(String(items.length), { size: 11, tabular: true, color: "text-weak" }),
+        ]))
+      }
+      const slice = items.slice(0, remaining)
+      remaining -= slice.length
+      for (const entry of slice) {
+        entries.push(renderStatusEntryRow(view, entry, label))
+      }
+    }
+
+    if (visible < totalMatches) {
+      entries.push(ui.button({
+        key: "show-more-status",
+        text: "Show more",
+        onPress: view.Handler(() => {
+          visible += PAGE_SIZE
+          changed.Fire()
+        }),
+      }))
+    }
+    return entries
+  }
+
+  function renderStatusMeta() {
+    if (statusState.status !== "ready") return []
+    const branchLabel = statusState.detached
+      ? "HEAD (detached)"
+      : statusState.branch || "HEAD"
+    const syncText = formatStatusSyncSummary(statusState)
+    const stateText = statusState.totalCount === 0
+      ? "Clean"
+      : `${statusState.totalCount} ${statusState.totalCount === 1 ? "change" : "changes"}`
+    return [
+      ui.col({ w: "full", gap: 4, px: 10, py: 5, fill: "surface-1", border: "border-weak", borderSides: [1, 0, 0, 0] }, [
+        ui.row({ gap: 6, align: "center", wrap: true }, [
+          ui.text(shortDirName(statusState.repoRoot), { size: 11, weight: "medium", color: "text-weak" }),
+          ui.text("·", { size: 11, color: "text-weak" }),
+          ui.text(branchLabel, { size: 11, mono: true, color: "text-weak" }),
+          ...(statusState.upstream ? [
+            ui.text("⇄", { size: 11, color: "text-weak" }),
+            ui.text(statusState.upstream, { size: 11, mono: true, color: "text-weak" }),
+          ] : []),
+          ...(syncText ? [
+            ui.text(`· ${syncText}`, { size: 11, tabular: true, color: "text-weak" }),
+          ] : []),
+          ui.text(`· ${stateText}`, {
+            size: 11,
+            tabular: true,
+            color: statusState.totalCount === 0 ? "#3fb950" : "text-weak",
+          }),
+          ...(statusState.initial ? [
+            ui.text("(no commits yet)", { size: 11, color: "text-weak" }),
+          ] : []),
+        ]),
+      ]),
+    ]
+  }
+
   function renderPanel(view) {
     const isGitTab = activeSection === "git"
+    const isStatusTab = activeSection === "status"
     const isIssuesTab = activeSection === "issues"
     const query = search.Text().trim().toLowerCase()
     const tabs = state.tabs
@@ -690,6 +1268,12 @@ module.exports = plugin.defineWindow((ctx) => {
         .toLowerCase()
         .includes(query)
     })
+    const matchingStatusGroup = (groupId) => (statusState.groups?.[groupId] || []).filter((entry) => {
+      const meta = getStatusCodeMeta(entry.code, entry.group)
+      return `${entry.path} ${entry.origPath || ""} ${entry.code} ${meta.label} ${groupId}`
+        .toLowerCase()
+        .includes(query)
+    })
     const matchingCommits = (scope) => (gitState.commits?.[scope] || []).filter((commit) =>
       `${commit.subject} ${commit.shortHash} ${commit.hash} ${commit.author} ${commit.refs}`.toLowerCase().includes(query),
     )
@@ -697,11 +1281,36 @@ module.exports = plugin.defineWindow((ctx) => {
     const closedRows = matching("closed")
     const openIssueRows = matchingIssues("open")
     const closedIssueRows = matchingIssues("closed")
+    const statusReady = statusState.status === "ready"
+    const filteredStatus = {
+      conflicts: statusReady ? matchingStatusGroup("conflicts") : [],
+      staged: statusReady ? matchingStatusGroup("staged") : [],
+      unstaged: statusReady ? matchingStatusGroup("unstaged") : [],
+      untracked: statusReady ? matchingStatusGroup("untracked") : [],
+    }
+    const statusTotalCount =
+      filteredStatus.conflicts.length +
+      filteredStatus.staged.length +
+      filteredStatus.unstaged.length +
+      filteredStatus.untracked.length
     const localCommits = gitState.status === "ready" ? matchingCommits("local") : []
     const remoteCommits = gitState.status === "ready" ? matchingCommits("remote") : []
 
     let content = [ui.text("Loading pull requests…", { px: 10, py: 10 })]
-    if (isGitTab) {
+    if (isStatusTab) {
+      if (statusState.status === "no-workspace") {
+        content = [ui.text("Open a workspace folder to view its Git status.", { px: 10, py: 10, color: "text-weak" })]
+      } else if (statusState.status === "idle" || statusState.status === "loading") {
+        content = [ui.text("Loading Git status…", { px: 10, py: 10 })]
+      } else if (statusState.status === "error") {
+        content = [
+          ui.text("Could not load Git status.", { px: 10, pt: 10 }),
+          ui.text(statusState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
+        ]
+      } else if (statusReady) {
+        content = renderStatusRows(view, filteredStatus)
+      }
+    } else if (isGitTab) {
       if (gitState.status === "no-workspace") {
         content = [ui.text("Open a workspace folder to view its Git log.", { px: 10, py: 10, color: "text-weak" })]
       } else if (gitState.status === "idle" || gitState.status === "loading") {
@@ -742,99 +1351,134 @@ module.exports = plugin.defineWindow((ctx) => {
       }
     }
 
-    const isRefreshing = isGitTab
-      ? gitState.status === "loading"
-      : isIssuesTab
-        ? issueState.status === "loading"
-        : state.status === "loading"
-    const headerTitle = isGitTab ? "Git log" : isIssuesTab ? "Authored issues" : "Authored by me"
-    const headerGithubUrl = isGitTab && gitState.githubRepoUrl
-      ? gitState.githubRepoUrl
-      : isIssuesTab
-        ? ISSUES_SEARCH_URL
-        : SEARCH_URL
-    const headerGithubLabel = isGitTab && gitState.githubRepoUrl
+    const isRefreshing = isStatusTab
+      ? statusState.status === "loading"
+      : isGitTab
+        ? gitState.status === "loading"
+        : isIssuesTab
+          ? issueState.status === "loading"
+          : state.status === "loading"
+    const headerTitle = isStatusTab
+      ? "Git status"
+      : isGitTab
+        ? "Git log"
+        : isIssuesTab
+          ? "Authored issues"
+          : "Authored by me"
+    const headerGithubUrl = isStatusTab && statusState.githubRepoUrl
+      ? statusState.githubRepoUrl
+      : isGitTab && gitState.githubRepoUrl
+        ? gitState.githubRepoUrl
+        : isIssuesTab
+          ? ISSUES_SEARCH_URL
+          : SEARCH_URL
+    const headerGithubLabel = (isStatusTab && statusState.githubRepoUrl) || (isGitTab && gitState.githubRepoUrl)
       ? "View repository on GitHub"
       : isIssuesTab
         ? "View authored issues on GitHub"
         : "View authored PRs on GitHub"
-    const showLimitNote = isGitTab
-      ? gitState.status === "ready" && gitState.limited?.[gitScope]
-      : isIssuesTab
-        ? Boolean(issueState.limited)
-        : Boolean(state.limited)
-    const searchLabel = isGitTab
-      ? "Filter commits"
-      : isIssuesTab
-        ? "Filter issues"
-        : "Filter pull requests"
-    const searchPlaceholder = isGitTab
-      ? "Filter by message, hash, author, or ref"
-      : isIssuesTab
-        ? "Filter by title, repository, #number, author, or label"
-        : "Filter by title, repository, or #number"
+    const showLimitNote = isStatusTab
+      ? false
+      : isGitTab
+        ? gitState.status === "ready" && gitState.limited?.[gitScope]
+        : isIssuesTab
+          ? Boolean(issueState.limited)
+          : Boolean(state.limited)
+    const searchLabel = isStatusTab
+      ? "Filter changed files"
+      : isGitTab
+        ? "Filter commits"
+        : isIssuesTab
+          ? "Filter issues"
+          : "Filter pull requests"
+    const searchPlaceholder = isStatusTab
+      ? "Filter by path or status (e.g. modified, staged, untracked)"
+      : isGitTab
+        ? "Filter by message, hash, author, or ref"
+        : isIssuesTab
+          ? "Filter by title, repository, #number, author, or label"
+          : "Filter by title, repository, or #number"
 
-    const subTabRow = isGitTab
-      ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1" }, [
-          ...GIT_SCOPES.map(({ id, label }) => {
-            const count = id === "local" ? localCommits.length : remoteCommits.length
+    const hasConflicts = Boolean(statusState.groups?.conflicts?.length) || statusScope === "conflicts"
+    const visibleStatusScopes = STATUS_SCOPES.filter(({ id }) => id !== "conflicts" || hasConflicts)
+
+    const subTabRow = isStatusTab
+      ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1", wrap: true }, [
+          ...visibleStatusScopes.map(({ id, label }) => {
+            const count = id === "all" ? statusTotalCount : filteredStatus[id].length
             return ui.button({
-              key: `git-scope-${id}`,
-              text: gitState.status === "ready" ? `${label}  ${count}` : label,
-              pressed: gitScope === id,
-              variant: gitScope === id ? "neutral" : "ghost-muted",
+              key: `status-scope-${id}`,
+              text: statusReady ? `${label}  ${count}` : label,
+              pressed: statusScope === id,
+              variant: statusScope === id ? "neutral" : "ghost-muted",
               onPress: view.Handler(() => {
-                gitScope = id
+                statusScope = id
                 resetVisible()
               }),
             })
-          }),
-          ui.spacer({ grow: 1 }),
-          ui.button({
-            key: "git-fetch",
-            text: gitState.fetching ? "Fetching…" : "Fetch",
-            icon: "download",
-            size: "small",
-            variant: "ghost",
-            loading: gitState.fetching,
-            disabled: gitState.status !== "ready" || !gitState.remoteName || gitState.fetching,
-            help: gitState.remoteName
-              ? `Fetch ${gitState.remoteName} (--prune)`
-              : "No Git remote configured",
-            onPress: view.Handler(fetchRemote),
           }),
         ])
-      : ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1" }, [
-          ...STATE_TABS.map(({ id, label }) => {
-            const isLoaded = isIssuesTab ? Boolean(issueTabs) : Boolean(tabs)
-            const count = isIssuesTab
-              ? (id === "open" ? openIssueRows.length : closedIssueRows.length)
-              : (id === "open" ? openRows.length : closedRows.length)
-            const current = isIssuesTab ? issueScope : selectedTab
-            return ui.button({
-              key: `${activeSection}-${id}`,
-              text: isLoaded ? `${label}  ${count}` : label,
-              pressed: current === id,
-              variant: current === id ? "neutral" : "ghost-muted",
-              onPress: view.Handler(() => {
-                if (isIssuesTab) issueScope = id
-                else selectedTab = id
-                resetVisible()
-              }),
-            })
-          }),
-          ui.spacer({ grow: 1 }),
-          ui.select({
-            label: isIssuesTab ? "Sort issues" : "Sort pull requests",
-            value: sortBy,
-            options: SORT_OPTIONS,
-            onChange: view.Handler(({ value }) => {
-              if (!SORT_OPTIONS.some((option) => option.value === value)) return
-              sortBy = value
-              resetVisible()
+      : isGitTab
+        ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1" }, [
+            ...GIT_SCOPES.map(({ id, label }) => {
+              const count = id === "local" ? localCommits.length : remoteCommits.length
+              return ui.button({
+                key: `git-scope-${id}`,
+                text: gitState.status === "ready" ? `${label}  ${count}` : label,
+                pressed: gitScope === id,
+                variant: gitScope === id ? "neutral" : "ghost-muted",
+                onPress: view.Handler(() => {
+                  gitScope = id
+                  resetVisible()
+                }),
+              })
             }),
-          }),
-        ])
+            ui.spacer({ grow: 1 }),
+            ui.button({
+              key: "git-fetch",
+              text: gitState.fetching ? "Fetching…" : "Fetch",
+              icon: "download",
+              size: "small",
+              variant: "ghost",
+              loading: gitState.fetching,
+              disabled: gitState.status !== "ready" || !gitState.remoteName || gitState.fetching,
+              help: gitState.remoteName
+                ? `Fetch ${gitState.remoteName} (--prune)`
+                : "No Git remote configured",
+              onPress: view.Handler(fetchRemote),
+            }),
+          ])
+        : ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1" }, [
+            ...STATE_TABS.map(({ id, label }) => {
+              const isLoaded = isIssuesTab ? Boolean(issueTabs) : Boolean(tabs)
+              const count = isIssuesTab
+                ? (id === "open" ? openIssueRows.length : closedIssueRows.length)
+                : (id === "open" ? openRows.length : closedRows.length)
+              const current = isIssuesTab ? issueScope : selectedTab
+              return ui.button({
+                key: `${activeSection}-${id}`,
+                text: isLoaded ? `${label}  ${count}` : label,
+                pressed: current === id,
+                variant: current === id ? "neutral" : "ghost-muted",
+                onPress: view.Handler(() => {
+                  if (isIssuesTab) issueScope = id
+                  else selectedTab = id
+                  resetVisible()
+                }),
+              })
+            }),
+            ui.spacer({ grow: 1 }),
+            ui.select({
+              label: isIssuesTab ? "Sort issues" : "Sort pull requests",
+              value: sortBy,
+              options: SORT_OPTIONS,
+              onChange: view.Handler(({ value }) => {
+                if (!SORT_OPTIONS.some((option) => option.value === value)) return
+                sortBy = value
+                resetVisible()
+              }),
+            }),
+          ])
 
     return ui.col({ w: "full", h: "full", gap: 8, px: 12, py: 12 }, [
       ui.row({ gap: 6, align: "center" }, [
@@ -843,7 +1487,8 @@ module.exports = plugin.defineWindow((ctx) => {
           text: "Refresh",
           disabled: isRefreshing,
           onPress: view.Handler(() => {
-            if (isGitTab) refreshGit(activeDir)
+            if (isStatusTab) refreshStatus(activeDir)
+            else if (isGitTab) refreshGit(activeDir)
             else if (isIssuesTab) refreshIssues()
             else refresh()
           }),
@@ -878,7 +1523,9 @@ module.exports = plugin.defineWindow((ctx) => {
           ? (tabs ? openRows.length + closedRows.length : null)
           : id === "issues"
             ? (issueTabs ? openIssueRows.length + closedIssueRows.length : null)
-            : (gitState.status === "ready" ? (gitScope === "local" ? localCommits.length : remoteCommits.length) : null)
+            : id === "status"
+              ? (statusReady ? statusTotalCount : null)
+              : (gitState.status === "ready" ? (gitScope === "local" ? localCommits.length : remoteCommits.length) : null)
         return ui.button({
           key: `section-${id}`,
           text: count !== null ? `${label}  ${count}` : label,
@@ -889,7 +1536,13 @@ module.exports = plugin.defineWindow((ctx) => {
           onPress: view.Handler(() => {
             activeSection = id
             visible = PAGE_SIZE
-            if (id === "git") {
+            if (id === "status") {
+              const dir = resolveDirectory()
+              if (dir !== activeDir || statusState.status === "idle") {
+                refreshStatus(dir)
+                return
+              }
+            } else if (id === "git") {
               const dir = resolveDirectory()
               if (dir !== activeDir || gitState.status === "idle") {
                 refreshGit(dir)
@@ -919,9 +1572,16 @@ module.exports = plugin.defineWindow((ctx) => {
       }),
       ui.frame({ w: "full", grow: 1, minH: 0, border: "border-weak", borderWidth: 1 }, [
         subTabRow,
+        ...(isStatusTab ? renderStatusMeta() : []),
         ...(isGitTab ? renderGitMeta() : []),
         ui.col({
-          key: isGitTab ? `git-${gitScope}-${gitState.directory}` : isIssuesTab ? `issues-${issueScope}` : selectedTab,
+          key: isStatusTab
+            ? `status-${statusScope}-${statusState.directory}`
+            : isGitTab
+              ? `git-${gitScope}-${gitState.directory}`
+              : isIssuesTab
+                ? `issues-${issueScope}`
+                : selectedTab,
           w: "full",
           grow: 1,
           minH: 0,
@@ -946,11 +1606,13 @@ module.exports = plugin.defineWindow((ctx) => {
   ctx.AddPanel({
     id: "main",
     title: "GitHub & Git",
-    description: "Your authored GitHub PRs and issues, plus local/remote git log",
+    description: "Your authored GitHub PRs and issues, plus git status and local/remote git log",
     icon: "github",
     onFocus: (props) => {
       syncDirectory(props?.directory)
-      if (activeSection === "git") {
+      if (activeSection === "status") {
+        if (statusState.status === "idle") refreshStatus(activeDir)
+      } else if (activeSection === "git") {
         if (gitState.status === "idle") refreshGit(activeDir)
       } else if (activeSection === "issues") {
         if (issueState.status === "idle") refreshIssues()
@@ -960,7 +1622,9 @@ module.exports = plugin.defineWindow((ctx) => {
     },
     render: (view, props) => {
       syncDirectory(props?.directory)
-      if (activeSection === "git") {
+      if (activeSection === "status") {
+        if (statusState.status === "idle") task.spawn(() => refreshStatus(activeDir))
+      } else if (activeSection === "git") {
         if (gitState.status === "idle") task.spawn(() => refreshGit(activeDir))
       } else if (activeSection === "issues") {
         if (issueState.status === "idle") task.spawn(refreshIssues)

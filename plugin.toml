@@ -3,5 +3,5 @@ name = "GitHub & Git"
 version = "1.0.0"
 contract = "1.21"
 entry = "init.js"
-description = "List your authored GitHub pull requests and issues, and inspect local/remote git logs."
+description = "List your authored GitHub pull requests and issues, and inspect git status and local/remote git logs."
 capabilities = ["process"]
