@@ -24,7 +24,7 @@ The **GitHub & Git** panel provides five sections in the top switcher in the ord
 - **Status**
   - Reads repository status with `git --no-optional-locks status --porcelain=v2 -z --branch`.
   - Groups changes into **`Conflicts`**, **`Staged`**, **`Changes`**, and **`Untracked`**, with scope sub-tabs (`All`, `Staged`, `Changes`, `Untracked`, and `Conflicts`).
-  - Supports **Stage / Unstage** per file (plus **`Stage all`** / **`Unstage all`**) and a **Commit** box (message input + **`Commit`** button, without pushing).
+  - Supports **Stage / Unstage** per file (plus **`Stage all`** / **`Unstage all`**), a **Commit** box (message input + **`Commit`** button, without pushing), and **`Commit with AI`** (runs `opencode run --archived` with the active composer model to draft a single-line commit message from staged changes—or all changes if nothing is staged—for you to review before committing).
   - Click any file row to toggle an **inline diff preview** (up to 200 lines, 400 characters per line; supports renames, untracked files, conflicts, binary detection, and notices for untracked directories).
 - **Issues**
   - Lists issues authored by `@me` via `gh search issues --author @me --archived=false` (up to 1,000 results).

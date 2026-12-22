@@ -24,7 +24,7 @@ Panel **GitHub & Git** memiliki lima section pada switcher atas dengan urutan **
 - **Status**
   - Membaca status repo dengan `git --no-optional-locks status --porcelain=v2 -z --branch`.
   - Mengelompokkan perubahan ke **`Conflicts`**, **`Staged`**, **`Changes`**, dan **`Untracked`**, dengan sub-tab filter (`All`, `Staged`, `Changes`, `Untracked`, dan `Conflicts`).
-  - Mendukung **Stage / Unstage** per file (plus **`Stage all`** / **`Unstage all`**) serta form **Commit** (input pesan + tombol **`Commit`**, tanpa push).
+  - Mendukung **Stage / Unstage** per file (plus **`Stage all`** / **`Unstage all`**), form **Commit** (input pesan + tombol **`Commit`**, tanpa push), serta **`Commit with AI`** (menjalankan `opencode run --archived` memakai model composer aktif untuk membuat draf pesan commit satu baris dari perubahan staged—atau semua perubahan bila belum ada yang di-stage—untuk Anda tinjau sebelum commit).
   - Klik baris file untuk membuka/menutup **pratinjau diff inline** (maksimal 200 baris, 400 karakter per baris; mendukung *rename*, *untracked*, konflik, deteksi file biner, dan catatan untuk direktori *untracked*).
 - **Issues**
   - Memuat issues buatan `@me` lewat `gh search issues --author @me --archived=false` (hingga 1.000 hasil).

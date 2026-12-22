@@ -3,6 +3,8 @@ const {
   SEARCH_LIMIT,
   ACTIONS_LIMIT,
   GIT_LOG_LIMIT,
+  AI_DIFF_MAX_CHARS,
+  AI_COMMIT_TIMEOUT,
   GIT_LOG_FORMAT,
   GIT_ENV,
   PROJECT_MANIFEST_FILES,
@@ -21,9 +23,11 @@ const {
   parseGitStatus,
   parseDiffPreview,
   parseProjectVersion,
+  parseOpenCodeJsonText,
+  sanitizeCommitMessage,
 } = require("./parsers")
 
-function createDataServices({ Process, Workspace, store, changed, resolveDirectory, commitEditor }) {
+function createDataServices({ Process, Workspace, Composer, store, changed, resolveDirectory, commitEditor }) {
   let prReqId = 0
   let issuesReqId = 0
   let statusReqId = 0
@@ -867,6 +871,118 @@ function createDataServices({ Process, Workspace, store, changed, resolveDirecto
     })
   }
 
+  function generateCommitMessageWithAi() {
+    if (store.gitAction?.busy) return
+    const dir = store.statusState.repoRoot || store.activeDir
+    if (!dir) return
+    const groups = store.statusState.groups || {}
+    const stagedEntries = groups.staged || []
+    const unstagedEntries = groups.unstaged || []
+    const untrackedEntries = groups.untracked || []
+    const conflictEntries = groups.conflicts || []
+    const totalChanges = stagedEntries.length + unstagedEntries.length + untrackedEntries.length + conflictEntries.length
+    if (totalChanges === 0) {
+      store.gitAction = { busy: false, kind: null, error: "No changes available to generate a commit message.", message: null }
+      changed.Fire()
+      return
+    }
+    const useStaged = stagedEntries.length > 0
+    const actionDir = store.activeDir
+    store.gitAction = {
+      busy: true,
+      kind: "ai",
+      error: null,
+      message: "Generating commit message with AI…",
+    }
+    changed.Fire()
+    task.spawn(async () => {
+      try {
+        const diffArgs = useStaged
+          ? ["diff", "--cached", "--no-color", "--no-ext-diff"]
+          : ["diff", "--no-color", "--no-ext-diff"]
+        const diffRes = await runGit(dir, diffArgs, 20)
+        if (store.activeDir !== actionDir) return
+        const fileLines = (useStaged
+          ? stagedEntries.map((entry) => `${entry.code} ${entry.origPath ? `${entry.origPath} -> ${entry.path}` : entry.path}`)
+          : [
+              ...conflictEntries.map((entry) => `${entry.code} ${entry.path}`),
+              ...unstagedEntries.map((entry) => `${entry.code} ${entry.path}`),
+              ...untrackedEntries.map((entry) => `?? ${entry.path}`),
+            ]
+        ).slice(0, 50)
+        let diffText = diffRes.ok ? String(diffRes.stdout || "") : ""
+        if (diffText.length > AI_DIFF_MAX_CHARS) {
+          diffText = `${diffText.slice(0, AI_DIFF_MAX_CHARS)}\n... [diff truncated]`
+        }
+        const scopeLabel = useStaged ? "staged" : "working-tree"
+        const prompt = [
+          `Write a concise, single-line Git commit message for the following ${scopeLabel} changes.`,
+          "Rules:",
+          "- Output ONLY the commit message line, nothing else.",
+          "- No quotes, no markdown, no code fences, no explanation.",
+          "- Use clear imperative mood (max 72 characters).",
+          "- Do not run any tools or modify any files.",
+          "",
+          "Changed files:",
+          fileLines.join("\n") || "(none)",
+          ...(diffText.trim() ? ["", "Diff:", diffText] : []),
+        ].join("\n")
+
+        let modelArg = ""
+        try {
+          const model = Composer?.Model?.()
+          if (model?.providerId && model?.modelId) {
+            modelArg = `${model.providerId}/${model.modelId}`
+          }
+        } catch {}
+
+        const args = ["run", "--archived", "--format", "json"]
+        if (modelArg) args.push("--model", modelArg)
+        args.push(prompt)
+
+        const res = await Process.RunAsync({
+          program: "opencode",
+          args,
+          cwd: dir,
+          timeout: AI_COMMIT_TIMEOUT,
+        })
+        if (store.activeDir !== actionDir) return
+        const parsed = parseOpenCodeJsonText(res.stdout)
+        if (!res.ok) {
+          const detail = String(parsed.error || res.stderr || res.error || "opencode run failed.").trim().slice(0, 500)
+          store.gitAction = { busy: false, kind: null, error: detail, message: null }
+          changed.Fire()
+          return
+        }
+        const message = sanitizeCommitMessage(parsed.text)
+        if (!message) {
+          const detail = parsed.error || "AI did not return a commit message."
+          store.gitAction = { busy: false, kind: null, error: detail, message: null }
+          changed.Fire()
+          return
+        }
+        commitEditor?.SetText?.(message)
+        store.gitAction = {
+          busy: false,
+          kind: null,
+          error: null,
+          message: useStaged
+            ? "AI message generated from staged changes. Review before committing."
+            : "AI message generated from all changes. Stage files to commit.",
+        }
+      } catch (error) {
+        if (store.activeDir !== actionDir) return
+        store.gitAction = {
+          busy: false,
+          kind: null,
+          error: String(error.message || error).slice(0, 500),
+          message: null,
+        }
+      }
+      changed.Fire()
+    })
+  }
+
   function refreshActiveSection(options) {
     if (!options?.silent && store.activeDir) {
       refreshRepoInfo(store.activeDir, { force: true })
@@ -896,6 +1012,7 @@ function createDataServices({ Process, Workspace, store, changed, resolveDirecto
     stageAll,
     unstageAll,
     commitChanges,
+    generateCommitMessageWithAi,
   }
 }
 

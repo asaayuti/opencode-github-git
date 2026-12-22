@@ -382,10 +382,20 @@ function createRenderer({ ui, System, Layout, search, commitEditor, changed, sto
     const statusState = store.statusState
     if (statusState.status !== "ready") return []
     const busy = Boolean(store.gitAction?.busy)
+    const isGeneratingAi = busy && store.gitAction?.kind === "ai"
     const stagedCount = statusState.groups?.staged?.length || 0
+    const unstagedCount = statusState.groups?.unstaged?.length || 0
+    const untrackedCount = statusState.groups?.untracked?.length || 0
     const conflictsCount = statusState.groups?.conflicts?.length || 0
+    const totalChanges = stagedCount + unstagedCount + untrackedCount + conflictsCount
     const commitText = commitEditor?.Text?.() || ""
     const canCommit = !busy && stagedCount > 0 && conflictsCount === 0 && commitText.trim() !== ""
+    const canGenerateAi = !busy && totalChanges > 0
+    const aiHelp = totalChanges === 0
+      ? "No changes to summarize"
+      : stagedCount > 0
+        ? "Generate commit message with AI from staged changes"
+        : "Generate commit message with AI from all changes"
     const commitHelp = conflictsCount > 0
       ? "Resolve conflicts before committing"
       : stagedCount === 0
@@ -397,31 +407,43 @@ function createRenderer({ ui, System, Layout, search, commitEditor, changed, sto
       ui.col({
         key: "status-commit-box",
         w: "full",
-        gap: 4,
+        gap: 6,
         px: 8,
         py: 6,
         fill: "surface-1",
         border: "border-weak",
         borderSides: [1, 0, 0, 0],
       }, [
-        ui.row({ gap: 6, align: "center" }, [
-          ui.field({
-            key: "commit-message",
-            editor: commitEditor,
-            grow: 1,
-            minW: 0,
-            label: "Commit message",
-            placeholder: "Commit message",
-            size: "small",
-            clearable: commitText !== "",
-            disabled: busy,
-            onSubmit: view.Handler((event) => {
-              services.commitChanges(event?.text)
-            }),
+        ui.field({
+          key: "commit-message",
+          editor: commitEditor,
+          w: "full",
+          minW: 0,
+          label: "Commit message",
+          placeholder: "Commit message",
+          size: "small",
+          clearable: commitText !== "",
+          disabled: busy,
+          onSubmit: view.Handler((event) => {
+            services.commitChanges(event?.text)
           }),
+        }),
+        ui.row({ w: "full", gap: 6, align: "center" }, [
+          ui.button({
+            key: "commit-with-ai",
+            text: isGeneratingAi ? "Generating…" : "Commit with AI",
+            icon: "brain",
+            size: "small",
+            variant: "ghost",
+            loading: isGeneratingAi,
+            disabled: !canGenerateAi,
+            help: aiHelp,
+            onPress: view.Handler(services.generateCommitMessageWithAi),
+          }),
+          ui.spacer({ grow: 1 }),
           ui.button({
             key: "commit-submit",
-            text: busy ? "Working…" : "Commit",
+            text: busy && !isGeneratingAi ? "Working…" : "Commit",
             icon: "check",
             size: "small",
             variant: "neutral",
@@ -436,7 +458,14 @@ function createRenderer({ ui, System, Layout, search, commitEditor, changed, sto
           ? [ui.text(store.gitAction.error, { key: "git-action-error", size: 11, color: "#f85149", wrap: true })]
           : []),
         ...(store.gitAction?.message
-          ? [ui.text(store.gitAction.message, { key: "git-action-message", size: 11, color: "#3fb950", wrap: true })]
+          ? [
+              ui.text(store.gitAction.message, {
+                key: "git-action-message",
+                size: 11,
+                color: busy ? "text-weak" : "#3fb950",
+                wrap: true,
+              }),
+            ]
           : []),
       ]),
     ]

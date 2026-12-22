@@ -71,6 +71,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const services = createDataServices({
     Process,
     Workspace,
+    Composer,
     store,
     changed,
     resolveDirectory,
