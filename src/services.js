@@ -1252,6 +1252,61 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
     })
   }
 
+  function undoLastCommit() {
+    if (store.gitAction?.busy) return
+    const statusState = store.statusState
+    const dir = statusState.repoRoot || store.activeDir
+    if (!dir || statusState.status !== "ready" || statusState.initial) return
+    if (statusState.groups?.conflicts?.length) return
+    const fail = (error) => {
+      store.gitAction = { busy: false, kind: null, error, message: null }
+      changed.Fire()
+    }
+    if (!Dialog?.ConfirmAsync) {
+      fail("Confirmation dialog is unavailable — undo aborted for safety.")
+      return
+    }
+    const actionDir = store.activeDir
+    task.spawn(async () => {
+      const headRes = await runGit(dir, ["log", "-1", "--format=%h%x00%s"], 15)
+      if (store.activeDir !== actionDir) return
+      if (!headRes.ok) {
+        fail(String(headRes.stderr || headRes.error || "Could not read the last commit.").trim().slice(0, 500))
+        return
+      }
+      const [shortHash = "", subject = ""] = String(headRes.stdout || "").trim().split("\0")
+      const parentRes = await runGit(dir, ["rev-parse", "--verify", "-q", "HEAD~1"], 15)
+      if (store.activeDir !== actionDir) return
+      if (!parentRes.ok) {
+        fail("Cannot undo the first commit of the repository.")
+        return
+      }
+      const remoteRes = await runGit(dir, ["branch", "-r", "--contains", "HEAD"], 15)
+      if (store.activeDir !== actionDir) return
+      const pushed = remoteRes.ok && String(remoteRes.stdout || "").trim().length > 0
+      let confirmed = false
+      try {
+        confirmed = Boolean(await Dialog.ConfirmAsync({
+          title: "Undo last commit?",
+          body: `This runs \`git reset --soft HEAD~1\` and removes commit ${shortHash} "${subject}". Its changes stay in Staged; working files are not touched.` +
+            (pushed
+              ? " Warning: this commit is already on a remote branch. Undoing it will rewrite history and require a force push."
+              : ""),
+          confirmLabel: "Undo commit",
+          cancelLabel: "Cancel",
+          destructive: pushed,
+        }))
+      } catch {
+        confirmed = false
+      }
+      if (!confirmed || store.activeDir !== actionDir || store.gitAction?.busy) return
+      runGitAction(["reset", "--soft", "HEAD~1"], {
+        refreshGitLog: true,
+        onSuccess: () => `Undid commit ${shortHash} — changes are back in Staged.`,
+      })
+    })
+  }
+
   function releasePlugin() {
     if (store.gitAction?.busy) return
     const statusState = store.statusState
@@ -2188,6 +2243,7 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
     unstageAll,
     discardEntry,
     discardAll,
+    undoLastCommit,
     commitChanges,
     pushChanges,
     releasePlugin,

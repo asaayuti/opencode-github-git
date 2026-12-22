@@ -479,6 +479,12 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
         : stagedCount > 0
           ? `Send commit prompt for ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"}`
           : `Send commit prompt for ${totalChanges} ${totalChanges === 1 ? "change" : "changes"}`
+    const canUndoCommit = !busy && conflictsCount === 0 && !statusState.initial
+    const undoCommitHelp = conflictsCount > 0
+      ? "Resolve conflicts before undoing a commit"
+      : statusState.initial
+        ? "No commits yet"
+        : "Undo the last commit (git reset --soft HEAD~1); changes return to Staged"
     const summaryText = conflictsCount > 0
       ? `${conflictsCount} ${conflictsCount === 1 ? "conflict" : "conflicts"}`
       : stagedCount > 0
@@ -499,7 +505,7 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
         border: "border-weak",
         borderSides: [1, 0, 0, 0],
       }, [
-        ui.row({ w: "full", gap: 6, align: "center" }, [
+        ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
           ui.text(summaryText, { size: 11, color: "text-weak", tabular: true }),
           ui.spacer({ grow: 1 }),
           ui.button({
@@ -512,6 +518,16 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
             disabled: !canCommit,
             help: commitHelp,
             onPress: view.Handler(services.commitChanges),
+          }),
+          ui.button({
+            key: "git-undo-commit",
+            text: "Undo commit",
+            icon: "arrow-undo-down",
+            size: "small",
+            variant: "ghost",
+            disabled: !canUndoCommit,
+            help: undoCommitHelp,
+            onPress: view.Handler(services.undoLastCommit),
           }),
           ui.button({
             key: "git-push",
