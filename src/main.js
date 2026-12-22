@@ -6,6 +6,7 @@ const {
   createEmptyStatusState,
   createEmptyRepoInfo,
   createEmptyActionsState,
+  createEmptyReleasesState,
 } = require("./utils")
 const { createDataServices } = require("./services")
 const { createGitWatcher } = require("./watchers")
@@ -42,16 +43,20 @@ module.exports = plugin.defineWindow((ctx) => {
     statusState: createEmptyStatusState(""),
     gitState: createEmptyGitState(""),
     actionsState: createEmptyActionsState(""),
+    releasesState: createEmptyReleasesState(""),
     repoInfo: createEmptyRepoInfo(""),
     gitAction: { busy: false, kind: null, error: null, message: null },
     expandedDiffKey: null,
     diffState: { key: null, status: "idle" },
+    expandedReleaseTag: null,
+    releaseDetails: {},
     activeSection: "git",
     selectedTab: "open",
     issueScope: "open",
     statusScope: "all",
     gitScope: "local",
     actionsScope: "all",
+    releasesScope: "all",
     sortBy: "updatedAt",
     visible: PAGE_SIZE,
     activeDir: "",
@@ -114,10 +119,13 @@ module.exports = plugin.defineWindow((ctx) => {
     store.gitState = createEmptyGitState(nextDir)
     store.statusState = createEmptyStatusState(nextDir)
     store.actionsState = createEmptyActionsState(nextDir)
+    store.releasesState = createEmptyReleasesState(nextDir)
     store.repoInfo = createEmptyRepoInfo(nextDir)
-    store.gitAction = { busy: false, error: null, message: null }
+    store.gitAction = { busy: false, kind: null, error: null, message: null }
     store.expandedDiffKey = null
     store.diffState = { key: null, status: "idle" }
+    store.expandedReleaseTag = null
+    store.releaseDetails = {}
     if (store.activeSection === "git") {
       store.visible = PAGE_SIZE
       task.spawn(() => services.refreshGit(nextDir))
@@ -127,6 +135,9 @@ module.exports = plugin.defineWindow((ctx) => {
     } else if (store.activeSection === "actions") {
       store.visible = PAGE_SIZE
       task.spawn(() => services.refreshActions(nextDir))
+    } else if (store.activeSection === "releases") {
+      store.visible = PAGE_SIZE
+      task.spawn(() => services.refreshReleases(nextDir))
     }
     return true
   }
@@ -160,6 +171,12 @@ module.exports = plugin.defineWindow((ctx) => {
         if (asyncSpawn) task.spawn(() => services.refreshActions(store.activeDir))
         else services.refreshActions(store.activeDir)
       }
+    } else if (store.activeSection === "releases") {
+      if (store.releasesState.status === "idle") {
+        actionsWillLoadRepoInfo = true
+        if (asyncSpawn) task.spawn(() => services.refreshReleases(store.activeDir))
+        else services.refreshReleases(store.activeDir)
+      }
     } else if (store.activeSection === "issues") {
       if (store.issueState.status === "idle") {
         if (asyncSpawn) task.spawn(services.refreshIssues)
@@ -183,7 +200,7 @@ module.exports = plugin.defineWindow((ctx) => {
   ctx.AddPanel({
     id: "main",
     title: "GitHub & Git",
-    description: "Your authored GitHub PRs and issues, GitHub Actions runs, plus git status and local/remote git log",
+    description: "Your authored GitHub PRs and issues, GitHub Actions runs, Releases, plus git status and local/remote git log",
     icon: "github",
     onFocus: (props) => {
       syncDirectory(props?.directory)

@@ -6,7 +6,9 @@
       const PAGE_SIZE = 30
       const SEARCH_LIMIT = 1000
       const ACTIONS_LIMIT = 50
+      const RELEASES_LIMIT = 50
       const GIT_LOG_LIMIT = 200
+      const MAX_RELEASE_NOTES_CHARS = 8000
       const PLUGIN_VERSION = typeof __OPENCODE_PLUGIN_VERSION__ === "string"
         ? __OPENCODE_PLUGIN_VERSION__
         : ""
@@ -34,6 +36,13 @@
         { id: "issues", label: "Issues" },
         { id: "prs", label: "PR" },
         { id: "actions", label: "Actions" },
+        { id: "releases", label: "Releases" },
+      ]
+      const RELEASES_SCOPES = [
+        { id: "all", label: "All" },
+        { id: "latest", label: "Latest" },
+        { id: "draft", label: "Draft" },
+        { id: "prerelease", label: "Prerelease" },
       ]
       const ACTIONS_SCOPES = [
         { id: "all", label: "All" },
@@ -134,6 +143,8 @@
       const GITHUB_REPO_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/
       const GITHUB_ACTIONS_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions$/
       const GITHUB_ACTION_RUN_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+$/
+      const GITHUB_RELEASES_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases$/
+      const GITHUB_RELEASE_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases(?:\/[^\s?#]*)?$/
       const GITHUB_COMMIT_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/commit\/[0-9a-f]{40}$/
       const GITHUB_LABEL_COLOR = /^[0-9a-f]{6}$/i
 
@@ -146,9 +157,11 @@
         PAGE_SIZE,
         SEARCH_LIMIT,
         ACTIONS_LIMIT,
+        RELEASES_LIMIT,
         GIT_LOG_LIMIT,
         MAX_DIFF_LINES,
         MAX_DIFF_LINE_LENGTH,
+        MAX_RELEASE_NOTES_CHARS,
         MAX_ISSUE_LABELS,
         SEARCH_URL,
         ISSUES_SEARCH_URL,
@@ -158,6 +171,7 @@
         GIT_ENV,
         SECTIONS,
         ACTIONS_SCOPES,
+        RELEASES_SCOPES,
         STATE_TABS,
         PR_STATE_TABS,
         STATUS_SCOPES,
@@ -177,6 +191,8 @@
         GITHUB_REPO_URL,
         GITHUB_ACTIONS_URL,
         GITHUB_ACTION_RUN_URL,
+        GITHUB_RELEASES_URL,
+        GITHUB_RELEASE_URL,
         GITHUB_COMMIT_URL,
         GITHUB_LABEL_COLOR,
       }
@@ -301,6 +317,14 @@
         }
       }
 
+      function createEmptyReleasesState(directory) {
+        return {
+          status: "idle",
+          directory: directory || "",
+          githubRepoUrl: null,
+        }
+      }
+
       function getActionRunMeta(run) {
         const status = String(run?.status || "").toLowerCase()
         const conclusion = String(run?.conclusion || "").toLowerCase()
@@ -339,6 +363,7 @@
         createEmptyStatusState,
         createEmptyRepoInfo,
         createEmptyActionsState,
+        createEmptyReleasesState,
         formatGithubRepoSlug,
         formatVersionLabel,
         bumpPatchVersion,
@@ -646,7 +671,9 @@
         PAGE_SIZE,
         SEARCH_LIMIT,
         ACTIONS_LIMIT,
+        RELEASES_LIMIT,
         GIT_LOG_LIMIT,
+        MAX_RELEASE_NOTES_CHARS,
         GIT_LOG_FORMAT,
         GIT_ENV,
         PROJECT_MANIFEST_FILES,
@@ -658,6 +685,7 @@
         createEmptyGitState,
         createEmptyStatusState,
         createEmptyActionsState,
+        createEmptyReleasesState,
         findStatusEntryByKey,
       } = __require("src/utils.js")
       const {
@@ -677,12 +705,15 @@
         let gitReqId = 0
         let repoReqId = 0
         let actionsReqId = 0
+        let releasesReqId = 0
+        let releaseDetailReqId = 0
         let prInFlight = false
         let issuesInFlight = false
         let statusInFlight = false
         let gitInFlight = false
         let repoInFlight = false
         let actionsInFlight = false
+        let releasesInFlight = false
 
         function runGit(dir, args, timeout = 15) {
           return Process.RunAsync({
@@ -700,10 +731,13 @@
           diffReqId += 1
           repoReqId += 1
           actionsReqId += 1
+          releasesReqId += 1
+          releaseDetailReqId += 1
           statusInFlight = false
           gitInFlight = false
           repoInFlight = false
           actionsInFlight = false
+          releasesInFlight = false
         }
 
         function syncRepoInfo(dir, githubRepoUrl) {
@@ -1891,6 +1925,184 @@
           sendPromptToSession(prompt, "release", `Release v${nextVersion} prompt sent to session.`)
         }
 
+        function refreshReleases(targetDir, options) {
+          const silent = Boolean(options?.silent)
+          const dir = resolveDirectory(targetDir)
+          store.activeDir = dir
+          if (!dir) {
+            releasesReqId += 1
+            releaseDetailReqId += 1
+            releasesInFlight = false
+            store.releasesState = { status: "no-workspace", directory: "", githubRepoUrl: null }
+            store.expandedReleaseTag = null
+            store.releaseDetails = {}
+            changed.Fire()
+            return
+          }
+          if (silent && (releasesInFlight || store.releasesState.status === "loading")) return
+          const reqId = ++releasesReqId
+          releasesInFlight = true
+          const hadReady = store.releasesState.directory === dir && store.releasesState.status === "ready"
+          if (!silent || !hadReady) {
+            store.releasesState = {
+              ...(store.releasesState.directory === dir ? store.releasesState : createEmptyReleasesState(dir)),
+              status: "loading",
+              directory: dir,
+            }
+            if (!silent) {
+              store.releaseDetails = {}
+            }
+            changed.Fire()
+          }
+          task.spawn(async () => {
+            try {
+              let githubRepoUrl =
+                store.repoInfo?.directory === dir && store.repoInfo?.status === "ready"
+                  ? store.repoInfo.githubRepoUrl
+                  : null
+              if (!(store.repoInfo?.directory === dir && store.repoInfo?.status === "ready")) {
+                const info = await loadRepoInfo(dir)
+                if (reqId !== releasesReqId) return
+                repoReqId += 1
+                repoInFlight = false
+                store.repoInfo = info
+                githubRepoUrl = info.githubRepoUrl
+              }
+              const slug = githubRepoUrl ? formatGithubRepoSlug(githubRepoUrl) : ""
+              if (!slug) {
+                releasesInFlight = false
+                store.releasesState = { status: "no-github-repo", directory: dir, githubRepoUrl: null }
+                store.expandedReleaseTag = null
+                store.releaseDetails = {}
+                changed.Fire()
+                return
+              }
+              const result = await Process.RunAsync({
+                program: "gh",
+                args: [
+                  "release", "list",
+                  "--repo", slug,
+                  "--limit", String(RELEASES_LIMIT),
+                  "--json", "tagName,name,isDraft,isLatest,isPrerelease,createdAt,publishedAt",
+                ],
+                env: { GH_HOST: "github.com", GH_PROMPT_DISABLED: "1" },
+                timeout: 30,
+              })
+              if (reqId !== releasesReqId) return
+              if (!result.ok) {
+                throw new Error(String(result.stderr || result.error || "GitHub CLI failed.").trim())
+              }
+              const releases = JSON.parse(result.stdout)
+              if (!Array.isArray(releases)) throw new Error("Unexpected response from GitHub CLI.")
+              store.releasesState = {
+                status: "ready",
+                directory: dir,
+                githubRepoUrl,
+                releases,
+                limited: releases.length === RELEASES_LIMIT,
+              }
+              releasesInFlight = false
+              if (!silent) store.visible = PAGE_SIZE
+              if (store.expandedReleaseTag) {
+                const stillExists = releases.some((r) => r.tagName === store.expandedReleaseTag)
+                if (stillExists) {
+                  loadReleaseDetail(store.expandedReleaseTag, slug, dir)
+                } else {
+                  store.expandedReleaseTag = null
+                }
+              }
+            } catch (error) {
+              if (reqId !== releasesReqId) return
+              releasesInFlight = false
+              if (!(silent && hadReady)) {
+                store.releasesState = {
+                  status: "error",
+                  directory: dir,
+                  githubRepoUrl: store.repoInfo?.directory === dir ? store.repoInfo.githubRepoUrl : null,
+                  message: String(error.message || error).slice(0, 500),
+                }
+                store.expandedReleaseTag = null
+                store.releaseDetails = {}
+              }
+            }
+            changed.Fire()
+          })
+        }
+
+        function loadReleaseDetail(tagName, repoSlug, targetDir) {
+          const dir = targetDir || store.releasesState.directory || store.activeDir
+          const githubRepoUrl = store.releasesState.githubRepoUrl || null
+          const slug = repoSlug || (githubRepoUrl ? formatGithubRepoSlug(githubRepoUrl) : "")
+          if (!tagName || !slug || tagName.startsWith("-")) return
+          const reqId = ++releaseDetailReqId
+          store.releaseDetails = {
+            ...store.releaseDetails,
+            [tagName]: { status: "loading" },
+          }
+          changed.Fire()
+          task.spawn(async () => {
+            try {
+              const res = await Process.RunAsync({
+                program: "gh",
+                args: [
+                  "release", "view", tagName,
+                  "--repo", slug,
+                  "--json", "tagName,name,body,url,author,publishedAt,createdAt,isDraft,isPrerelease,assets",
+                ],
+                env: { GH_HOST: "github.com", GH_PROMPT_DISABLED: "1" },
+                timeout: 30,
+              })
+              if (reqId !== releaseDetailReqId || store.activeDir !== dir) return
+              if (!res.ok) {
+                throw new Error(String(res.stderr || res.error || "Failed to load release notes.").trim())
+              }
+              const detail = JSON.parse(res.stdout)
+              const rawBody = typeof detail?.body === "string" ? detail.body.trim() : ""
+              const truncated = rawBody.length > MAX_RELEASE_NOTES_CHARS
+              const body = truncated ? rawBody.slice(0, MAX_RELEASE_NOTES_CHARS) : rawBody
+              store.releaseDetails = {
+                ...store.releaseDetails,
+                [tagName]: {
+                  status: "ready",
+                  body,
+                  truncated,
+                  url: typeof detail?.url === "string" ? detail.url : "",
+                  author: detail?.author?.login || "",
+                  publishedAt: detail?.publishedAt || detail?.createdAt || "",
+                  assetsCount: Array.isArray(detail?.assets) ? detail.assets.length : 0,
+                },
+              }
+            } catch (error) {
+              if (reqId !== releaseDetailReqId || store.activeDir !== dir) return
+              store.releaseDetails = {
+                ...store.releaseDetails,
+                [tagName]: {
+                  status: "error",
+                  message: String(error.message || error).slice(0, 500),
+                },
+              }
+            }
+            changed.Fire()
+          })
+        }
+
+        function toggleReleaseNotes(release) {
+          const tagName = release?.tagName
+          if (!tagName) return
+          if (store.expandedReleaseTag === tagName) {
+            store.expandedReleaseTag = null
+            changed.Fire()
+            return
+          }
+          store.expandedReleaseTag = tagName
+          const cached = store.releaseDetails?.[tagName]
+          if (!cached || cached.status === "error") {
+            loadReleaseDetail(tagName)
+            return
+          }
+          changed.Fire()
+        }
+
         function refreshActiveSection(options) {
           if (!options?.silent && store.activeDir) {
             refreshRepoInfo(store.activeDir, { force: true })
@@ -1898,6 +2110,7 @@
           if (store.activeSection === "status") refreshStatus(store.activeDir, options)
           else if (store.activeSection === "git") refreshGit(store.activeDir, options)
           else if (store.activeSection === "actions") refreshActions(store.activeDir, options)
+          else if (store.activeSection === "releases") refreshReleases(store.activeDir, options)
           else if (store.activeSection === "issues") refreshIssues(options)
           else refresh(options)
         }
@@ -1910,10 +2123,12 @@
           refreshStatus,
           refreshGit,
           refreshActions,
+          refreshReleases,
           refreshRepoInfo,
           refreshActiveSection,
           loadDiff,
           toggleDiff,
+          toggleReleaseNotes,
           fetchRemote,
           stageEntry,
           unstageEntry,
@@ -2071,6 +2286,7 @@
         PLUGIN_ISSUES_URL,
         PAGE_SIZE,
         ACTIONS_LIMIT,
+        RELEASES_LIMIT,
         GIT_LOG_LIMIT,
         MAX_DIFF_LINES,
         MAX_ISSUE_LABELS,
@@ -2078,6 +2294,7 @@
         ISSUES_SEARCH_URL,
         SECTIONS,
         ACTIONS_SCOPES,
+        RELEASES_SCOPES,
         STATE_TABS,
         PR_STATE_TABS,
         STATUS_SCOPES,
@@ -2092,6 +2309,8 @@
         GITHUB_REPO_URL,
         GITHUB_ACTIONS_URL,
         GITHUB_ACTION_RUN_URL,
+        GITHUB_RELEASES_URL,
+        GITHUB_RELEASE_URL,
         GITHUB_COMMIT_URL,
       } = __require("src/constants.js")
       const {
@@ -2770,12 +2989,152 @@
           return entries
         }
 
+        function renderReleaseNotesPreview(view, release) {
+          const tagName = release.tagName
+          const detail = store.releaseDetails?.[tagName]
+          const frameProps = {
+            key: `release-notes-${tagName}`,
+            mt: 4,
+            ml: 19,
+            gap: 6,
+            px: 10,
+            py: 8,
+            fill: "surface-1",
+            border: "border-weak",
+            borderWidth: 1,
+            radius: 6,
+          }
+          if (!detail || detail.status === "loading") {
+            return ui.frame(frameProps, [
+              ui.text("Loading release notes…", { size: 11, color: "text-weak" }),
+            ])
+          }
+          if (detail.status === "error") {
+            return ui.frame(frameProps, [
+              ui.text(`Could not load release notes: ${detail.message}`, { size: 11, color: "#f85149", wrap: true }),
+            ])
+          }
+          const releaseUrl = detail.url || (store.releasesState.githubRepoUrl ? `${store.releasesState.githubRepoUrl}/releases/tag/${encodeURIComponent(tagName)}` : "")
+          const canOpen = Boolean(releaseUrl && GITHUB_RELEASE_URL.test(releaseUrl))
+          const infoParts = []
+          if (detail.author) infoParts.push(detail.author)
+          if (detail.publishedAt) infoParts.push(formatCommitDate(detail.publishedAt))
+          if (detail.assetsCount > 0) {
+            infoParts.push(`${detail.assetsCount} ${detail.assetsCount === 1 ? "asset" : "assets"}`)
+          }
+          return ui.frame(frameProps, [
+            ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
+              ...(infoParts.length > 0
+                ? [ui.text(infoParts.join(" · "), { size: 11, color: "text-weak", wrap: true })]
+                : []),
+              ui.spacer({ grow: 1 }),
+              ...(canOpen
+                ? [
+                    ui.button({
+                      key: `release-open-${tagName}`,
+                      text: "Open on GitHub",
+                      icon: "arrow-up-right",
+                      size: "small",
+                      variant: "ghost",
+                      onPress: view.Handler(() => {
+                        if (GITHUB_RELEASE_URL.test(releaseUrl)) {
+                          System.OpenExternal(releaseUrl)
+                        }
+                      }),
+                    }),
+                  ]
+                : []),
+            ]),
+            ui.text(detail.body || "No release notes.", {
+              size: 12,
+              color: detail.body ? undefined : "text-weak",
+              selectable: true,
+              wrap: true,
+            }),
+            ...(detail.truncated
+              ? [ui.text("… Release notes truncated. Open on GitHub to view full notes.", { size: 11, color: "text-weak" })]
+              : []),
+          ])
+        }
+
+        function renderReleaseRows(view, releases) {
+          if (releases.length === 0) {
+            let emptyText = "No matching releases."
+            if (!search.Text().trim()) {
+              if (store.releasesScope === "latest") emptyText = "No latest release found."
+              else if (store.releasesScope === "draft") emptyText = "No draft releases."
+              else if (store.releasesScope === "prerelease") emptyText = "No prereleases."
+              else emptyText = "No releases yet."
+            }
+            return [ui.text(emptyText, { px: 10, py: 10, color: "text-weak" })]
+          }
+          const entries = releases.slice(0, store.visible).map((release, index) => {
+            const tagName = release.tagName || `release-${index}`
+            const title = release.name || tagName
+            const isExpanded = store.expandedReleaseTag === tagName
+            const dateStr = formatCommitDate(release.publishedAt || release.createdAt)
+            const metaParts = [tagName]
+            if (dateStr) metaParts.push(release.publishedAt ? `Published ${dateStr}` : `Created ${dateStr}`)
+            const badges = []
+            if (release.isLatest) badges.push({ label: "Latest", color: "#3fb950" })
+            if (release.isDraft) badges.push({ label: "Draft", color: "border-weak" })
+            if (release.isPrerelease) badges.push({ label: "Prerelease", color: "#d29922" })
+            return ui.frame({
+              key: `release-${tagName}`,
+              gap: 3,
+              px: 10,
+              py: 8,
+              border: "border-weak",
+              borderSides: [1, 0, 0, 0],
+            }, [
+              ui.row({ gap: 6, align: "center", wrap: true }, [
+                ui.icon(isExpanded ? "chevron-down" : "chevron-right", { size: 13, color: "text-weak" }),
+                ui.button({
+                  key: `release-toggle-${tagName}`,
+                  text: title,
+                  label: `${title} (${tagName})`,
+                  help: isExpanded ? "Click to hide release notes" : "Click to preview release notes",
+                  minW: 0,
+                  variant: "ghost",
+                  onPress: view.Handler(() => services.toggleReleaseNotes(release)),
+                }),
+                ...badges.map((badge) => ui.frame({
+                  key: `release-${tagName}-${badge.label.toLowerCase()}`,
+                  px: 6,
+                  py: 1,
+                  radius: 10,
+                  border: badge.color,
+                  borderWidth: 1,
+                }, [
+                  ui.text(badge.label, { size: 11, color: "text-weak", noWrap: true }),
+                ])),
+              ]),
+              ui.text(metaParts.join(" · "), {
+                pl: 19, size: 12, mono: true, color: "text-weak", wrap: true,
+              }),
+              ...(isExpanded ? [renderReleaseNotesPreview(view, release)] : []),
+            ])
+          })
+          if (store.visible < releases.length) {
+            entries.push(ui.button({
+              key: "show-more-releases",
+              text: "Show more",
+              onPress: view.Handler(() => {
+                store.visible += PAGE_SIZE
+                changed.Fire()
+              }),
+            }))
+          }
+          return entries
+        }
+
         function renderPanel(view) {
-          const { state, issueState, statusState, gitState, actionsState, activeSection } = store
+          const { state, issueState, statusState, gitState, actionsState, releasesState, activeSection } = store
           const isGitTab = activeSection === "git"
           const isStatusTab = activeSection === "status"
           const isIssuesTab = activeSection === "issues"
           const isActionsTab = activeSection === "actions"
+          const isReleasesTab = activeSection === "releases"
           const query = search.Text().trim().toLowerCase()
           const tabs = state.tabs
           const issueTabs = issueState.tabs
@@ -2813,6 +3172,21 @@
             failed: matchingActions.filter((run) => getActionRunMeta(run).bucket === "failed"),
             running: matchingActions.filter((run) => getActionRunMeta(run).bucket === "running"),
             success: matchingActions.filter((run) => getActionRunMeta(run).bucket === "success"),
+          }
+          const releasesReady = releasesState.status === "ready"
+          const matchingReleases = (releasesReady && Array.isArray(releasesState.releases) ? releasesState.releases : []).filter((rel) => {
+            const tags = [
+              rel.isLatest ? "latest" : "",
+              rel.isDraft ? "draft" : "",
+              rel.isPrerelease ? "prerelease" : "",
+            ].join(" ")
+            return `${rel.tagName || ""} ${rel.name || ""} ${tags}`.toLowerCase().includes(query)
+          })
+          const releaseBuckets = {
+            all: matchingReleases,
+            latest: matchingReleases.filter((rel) => Boolean(rel.isLatest)),
+            draft: matchingReleases.filter((rel) => Boolean(rel.isDraft)),
+            prerelease: matchingReleases.filter((rel) => Boolean(rel.isPrerelease)),
           }
           const openRows = matching("open")
           const draftRows = matching("draft")
@@ -2878,6 +3252,22 @@
               const rows = actionBuckets[store.actionsScope] || actionBuckets.all
               content = renderActionRows(view, rows)
             }
+          } else if (isReleasesTab) {
+            if (releasesState.status === "no-workspace") {
+              content = [ui.text("Open a workspace folder to view its GitHub Releases.", { px: 10, py: 10, color: "text-weak" })]
+            } else if (releasesState.status === "no-github-repo") {
+              content = [ui.text("Current workspace does not have a GitHub remote.", { px: 10, py: 10, color: "text-weak" })]
+            } else if (releasesState.status === "idle" || releasesState.status === "loading") {
+              content = [ui.text("Loading GitHub Releases…", { px: 10, py: 10 })]
+            } else if (releasesState.status === "error") {
+              content = [
+                ui.text("Could not load GitHub Releases.", { px: 10, pt: 10 }),
+                ui.text(releasesState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
+              ]
+            } else if (releasesReady) {
+              const rows = releaseBuckets[store.releasesScope] || releaseBuckets.all
+              content = renderReleaseRows(view, rows)
+            }
           } else if (isIssuesTab) {
             if (issueState.status === "idle" || issueState.status === "loading") {
               content = [ui.text("Loading issues…", { px: 10, py: 10 })]
@@ -2915,34 +3305,42 @@
               ? gitState.status === "loading"
               : isActionsTab
                 ? actionsState.status === "loading"
-                : isIssuesTab
-                  ? issueState.status === "loading"
-                  : state.status === "loading"
+                : isReleasesTab
+                  ? releasesState.status === "loading"
+                  : isIssuesTab
+                    ? issueState.status === "loading"
+                    : state.status === "loading"
           const headerTitle = isStatusTab
             ? "Git status"
             : isGitTab
               ? "Git log"
               : isActionsTab
                 ? "GitHub Actions"
-                : isIssuesTab
-                  ? "Authored issues"
-                  : "Authored by me"
+                : isReleasesTab
+                  ? "Releases"
+                  : isIssuesTab
+                    ? "Authored issues"
+                    : "Authored by me"
           const headerGithubUrl = isStatusTab && statusState.githubRepoUrl
             ? statusState.githubRepoUrl
             : isGitTab && gitState.githubRepoUrl
               ? gitState.githubRepoUrl
               : isActionsTab && actionsState.githubRepoUrl
                 ? `${actionsState.githubRepoUrl}/actions`
-                : isIssuesTab
-                  ? ISSUES_SEARCH_URL
-                  : SEARCH_URL
+                : isReleasesTab && releasesState.githubRepoUrl
+                  ? `${releasesState.githubRepoUrl}/releases`
+                  : isIssuesTab
+                    ? ISSUES_SEARCH_URL
+                    : SEARCH_URL
           const headerGithubLabel = (isStatusTab && statusState.githubRepoUrl) || (isGitTab && gitState.githubRepoUrl)
             ? "View repository on GitHub"
             : isActionsTab && actionsState.githubRepoUrl
               ? "View Actions on GitHub"
-              : isIssuesTab
-                ? "View authored issues on GitHub"
-                : "View authored PRs on GitHub"
+              : isReleasesTab && releasesState.githubRepoUrl
+                ? "View Releases on GitHub"
+                : isIssuesTab
+                  ? "View authored issues on GitHub"
+                  : "View authored PRs on GitHub"
           const rawFooterRepoUrl =
             (isStatusTab && statusState.status === "ready" && statusState.directory === store.activeDir
               ? statusState.githubRepoUrl
@@ -2952,6 +3350,9 @@
               : null) ||
             (isActionsTab && actionsState.status === "ready" && actionsState.directory === store.activeDir
               ? actionsState.githubRepoUrl
+              : null) ||
+            (isReleasesTab && releasesState.status === "ready" && releasesState.directory === store.activeDir
+              ? releasesState.githubRepoUrl
               : null) ||
             (store.repoInfo?.directory === store.activeDir ? store.repoInfo?.githubRepoUrl : null)
           const footerGithubRepoUrl = rawFooterRepoUrl && GITHUB_REPO_URL.test(rawFooterRepoUrl)
@@ -2971,27 +3372,33 @@
               ? gitState.status === "ready" && gitState.limited?.[store.gitScope]
               : isActionsTab
                 ? actionsReady && Boolean(actionsState.limited)
-                : isIssuesTab
-                  ? Boolean(issueState.limited)
-                  : Boolean(state.limited)
+                : isReleasesTab
+                  ? releasesReady && Boolean(releasesState.limited)
+                  : isIssuesTab
+                    ? Boolean(issueState.limited)
+                    : Boolean(state.limited)
           const searchLabel = isStatusTab
             ? "Filter changed files"
             : isGitTab
               ? "Filter commits"
               : isActionsTab
                 ? "Filter workflow runs"
-                : isIssuesTab
-                  ? "Filter issues"
-                  : "Filter pull requests"
+                : isReleasesTab
+                  ? "Filter releases"
+                  : isIssuesTab
+                    ? "Filter issues"
+                    : "Filter pull requests"
           const searchPlaceholder = isStatusTab
             ? "Filter by path or status (e.g. modified, staged, untracked)"
             : isGitTab
               ? "Filter by message, hash, author, or ref"
               : isActionsTab
                 ? "Filter by workflow, title, branch, event, sha, or status"
-                : isIssuesTab
-                  ? "Filter by title, repository, #number, author, or label"
-                  : "Filter by title, repository, #number, or draft"
+                : isReleasesTab
+                  ? "Filter by tag, name, latest, draft, or prerelease"
+                  : isIssuesTab
+                    ? "Filter by title, repository, #number, author, or label"
+                    : "Filter by title, repository, #number, or draft"
 
           const hasConflicts = Boolean(statusState.groups?.conflicts?.length) || store.statusScope === "conflicts"
           const visibleStatusScopes = STATUS_SCOPES.filter(({ id }) => id !== "conflicts" || hasConflicts)
@@ -3070,6 +3477,22 @@
                       variant: store.actionsScope === id ? "neutral" : "ghost-muted",
                       onPress: view.Handler(() => {
                         store.actionsScope = id
+                        resetVisible()
+                      }),
+                    })
+                  }),
+                ])
+            : isReleasesTab
+              ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1", wrap: true }, [
+                  ...RELEASES_SCOPES.map(({ id, label }) => {
+                    const count = releaseBuckets[id]?.length || 0
+                    return ui.button({
+                      key: `releases-scope-${id}`,
+                      text: releasesReady ? `${label}  ${count}` : label,
+                      pressed: store.releasesScope === id,
+                      variant: store.releasesScope === id ? "neutral" : "ghost-muted",
+                      onPress: view.Handler(() => {
+                        store.releasesScope = id
                         resetVisible()
                       }),
                     })
@@ -3154,7 +3577,8 @@
                     headerGithubUrl === SEARCH_URL ||
                     headerGithubUrl === ISSUES_SEARCH_URL ||
                     GITHUB_REPO_URL.test(headerGithubUrl) ||
-                    GITHUB_ACTIONS_URL.test(headerGithubUrl)
+                    GITHUB_ACTIONS_URL.test(headerGithubUrl) ||
+                    GITHUB_RELEASES_URL.test(headerGithubUrl)
                   ) {
                     System.OpenExternal(headerGithubUrl)
                   }
@@ -3167,6 +3591,7 @@
               px: 4,
               py: 4,
               align: "center",
+              wrap: true,
               fill: "surface-1",
               border: "border-weak",
               borderWidth: 1,
@@ -3180,7 +3605,9 @@
                     ? (statusReady ? statusTotalCount : null)
                     : id === "actions"
                       ? (actionsReady ? matchingActions.length : null)
-                      : (gitState.status === "ready" ? (store.gitScope === "local" ? localCommits.length : remoteCommits.length) : null)
+                      : id === "releases"
+                        ? (releasesReady ? matchingReleases.length : null)
+                        : (gitState.status === "ready" ? (store.gitScope === "local" ? localCommits.length : remoteCommits.length) : null)
               return ui.button({
                 key: `section-${id}`,
                 text: count !== null ? `${label}  ${count}` : label,
@@ -3207,6 +3634,12 @@
                     const dir = resolveDirectory()
                     if (dir !== store.activeDir || store.actionsState.status === "idle") {
                       services.refreshActions(dir)
+                      return
+                    }
+                  } else if (id === "releases") {
+                    const dir = resolveDirectory()
+                    if (dir !== store.activeDir || store.releasesState.status === "idle") {
+                      services.refreshReleases(dir)
                       return
                     }
                   } else if (id === "issues") {
@@ -3243,9 +3676,11 @@
                     ? `git-${store.gitScope}-${gitState.directory}`
                     : isActionsTab
                       ? `actions-${store.actionsScope}-${actionsState.directory}`
-                      : isIssuesTab
-                        ? `issues-${store.issueScope}`
-                        : store.selectedTab,
+                      : isReleasesTab
+                        ? `releases-${store.releasesScope}-${releasesState.directory}`
+                        : isIssuesTab
+                          ? `issues-${store.issueScope}`
+                          : store.selectedTab,
                 w: "full",
                 grow: 1,
                 minH: 0,
@@ -3259,9 +3694,11 @@
                       ? `Showing up to ${GIT_LOG_LIMIT} recent commits.`
                       : isActionsTab
                         ? `Showing up to ${ACTIONS_LIMIT} recent workflow runs.`
-                        : isIssuesTab
-                          ? "Showing up to 1,000 recent issues from GitHub search."
-                          : "Showing up to 1,000 recent PRs from GitHub search.",
+                        : isReleasesTab
+                          ? `Showing up to ${RELEASES_LIMIT} recent releases.`
+                          : isIssuesTab
+                            ? "Showing up to 1,000 recent issues from GitHub search."
+                            : "Showing up to 1,000 recent PRs from GitHub search.",
                     { color: "text-weak" },
                   ),
                 ]
@@ -3411,6 +3848,7 @@
         createEmptyStatusState,
         createEmptyRepoInfo,
         createEmptyActionsState,
+        createEmptyReleasesState,
       } = __require("src/utils.js")
       const { createDataServices } = __require("src/services.js")
       const { createGitWatcher } = __require("src/watchers.js")
@@ -3447,16 +3885,20 @@
           statusState: createEmptyStatusState(""),
           gitState: createEmptyGitState(""),
           actionsState: createEmptyActionsState(""),
+          releasesState: createEmptyReleasesState(""),
           repoInfo: createEmptyRepoInfo(""),
           gitAction: { busy: false, kind: null, error: null, message: null },
           expandedDiffKey: null,
           diffState: { key: null, status: "idle" },
+          expandedReleaseTag: null,
+          releaseDetails: {},
           activeSection: "git",
           selectedTab: "open",
           issueScope: "open",
           statusScope: "all",
           gitScope: "local",
           actionsScope: "all",
+          releasesScope: "all",
           sortBy: "updatedAt",
           visible: PAGE_SIZE,
           activeDir: "",
@@ -3519,10 +3961,13 @@
           store.gitState = createEmptyGitState(nextDir)
           store.statusState = createEmptyStatusState(nextDir)
           store.actionsState = createEmptyActionsState(nextDir)
+          store.releasesState = createEmptyReleasesState(nextDir)
           store.repoInfo = createEmptyRepoInfo(nextDir)
-          store.gitAction = { busy: false, error: null, message: null }
+          store.gitAction = { busy: false, kind: null, error: null, message: null }
           store.expandedDiffKey = null
           store.diffState = { key: null, status: "idle" }
+          store.expandedReleaseTag = null
+          store.releaseDetails = {}
           if (store.activeSection === "git") {
             store.visible = PAGE_SIZE
             task.spawn(() => services.refreshGit(nextDir))
@@ -3532,6 +3977,9 @@
           } else if (store.activeSection === "actions") {
             store.visible = PAGE_SIZE
             task.spawn(() => services.refreshActions(nextDir))
+          } else if (store.activeSection === "releases") {
+            store.visible = PAGE_SIZE
+            task.spawn(() => services.refreshReleases(nextDir))
           }
           return true
         }
@@ -3565,6 +4013,12 @@
               if (asyncSpawn) task.spawn(() => services.refreshActions(store.activeDir))
               else services.refreshActions(store.activeDir)
             }
+          } else if (store.activeSection === "releases") {
+            if (store.releasesState.status === "idle") {
+              actionsWillLoadRepoInfo = true
+              if (asyncSpawn) task.spawn(() => services.refreshReleases(store.activeDir))
+              else services.refreshReleases(store.activeDir)
+            }
           } else if (store.activeSection === "issues") {
             if (store.issueState.status === "idle") {
               if (asyncSpawn) task.spawn(services.refreshIssues)
@@ -3588,7 +4042,7 @@
         ctx.AddPanel({
           id: "main",
           title: "GitHub & Git",
-          description: "Your authored GitHub PRs and issues, GitHub Actions runs, plus git status and local/remote git log",
+          description: "Your authored GitHub PRs and issues, GitHub Actions runs, Releases, plus git status and local/remote git log",
           icon: "github",
           onFocus: (props) => {
             syncDirectory(props?.directory)

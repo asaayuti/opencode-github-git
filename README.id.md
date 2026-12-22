@@ -14,7 +14,7 @@ opencode plugin add github:asaayuti/opencode-github-git
 
 ## Fitur
 
-Panel **GitHub & Git** memiliki lima section pada switcher atas dengan urutan **`Git Log | Status | Issues | PR | Actions`** (saat panel pertama dibuka, section aktif default adalah **`Git Log`**):
+Panel **GitHub & Git** memiliki enam section pada switcher atas dengan urutan **`Git Log | Status | Issues | PR | Actions | Releases`** (saat panel pertama dibuka, section aktif default adalah **`Git Log`**):
 
 - **Git Log**
   - Menampilkan hingga 200 commit terbaru untuk scope **`Local`** dan **`Remote`**.
@@ -37,6 +37,10 @@ Panel **GitHub & Git** memiliki lima section pada switcher atas dengan urutan **
   - Memuat hingga 50 workflow run terbaru dari repository GitHub workspace aktif lewat `gh run list --repo <owner/repo>`.
   - Sub-tab filter **`All`**, **`Failed`**, **`Running`**, dan **`Success`**, serta pencarian berdasarkan workflow, judul, branch, event, SHA, atau status.
   - Klik baris run untuk membuka halaman run di GitHub.
+- **Releases** *(read-only)*
+  - Memuat hingga 50 rilis terbaru dari repository GitHub workspace aktif lewat `gh release list --repo <owner/repo>`.
+  - Sub-tab filter **`All`**, **`Latest`**, **`Draft`**, dan **`Prerelease`**, chip badge status, serta pencarian berdasarkan tag, nama, atau status.
+  - Klik baris rilis untuk membuka/menutup pratinjau *release notes* inline (`gh release view`) lengkap dengan tombol **`Open on GitHub`**.
 - **Tautan repository & versi proyek di footer**
   - Menampilkan tautan cepat ke repository GitHub workspace aktif (`owner/repo`) di kiri dan versi proyek aktif di kanan (dideteksi dari `package.json`, `plugin.toml`, `Cargo.toml`, `pyproject.toml`, atau fallback ke tag Git terbaru) pada semua tab.
 - **Halaman About**
@@ -47,13 +51,13 @@ Panel **GitHub & Git** memiliki lima section pada switcher atas dengan urutan **
   - Perubahan file workspace atau `.git/index` otomatis me-refresh **`Status`** saja (termasuk diff yang sedang terbuka).
   - Mengabaikan file *noise* (`*.lock`, `objects/`, `COMMIT_EDITMSG`).
   - Mengantrekan refresh saat jendela disembunyikan (`App.VisibilityChanged`) dan langsung menjalankannya saat tampil kembali.
-  - **`PR`**, **`Issues`**, dan **`Actions`** tetap di-refresh secara manual lewat tombol **`Refresh`**.
+  - **`PR`**, **`Issues`**, **`Actions`**, dan **`Releases`** tetap di-refresh secara manual lewat tombol **`Refresh`**.
 
 ## Prasyarat
 
 - **OpenCode Desktop** dengan dukungan plugin GUI (`contract = "1.21"`).
 - **`git`** tersedia di `PATH` (untuk fitur **Git Log** dan **Status**).
-- **GitHub CLI (`gh`)** tersedia di `PATH` dan sudah login (`gh auth login`) untuk fitur **PR**, **Issues**, dan **Actions**.
+- **GitHub CLI (`gh`)** tersedia di `PATH` dan sudah login (`gh auth login`) untuk fitur **PR**, **Issues**, **Actions**, dan **Releases**.
 - **Node.js** (hanya diperlukan bila membangun ulang `init.js` dari `src/`; tidak ada dependensi npm eksternal).
 
 ## Struktur File
@@ -153,6 +157,7 @@ File `init.js` hasil build ikut disertakan di repository, jadi Anda tidak perlu 
 
 - **Discard** di **Status** hanya berlaku untuk perubahan *unstaged* dan file *untracked* (file *staged* harus di-unstage dulu dan konflik tidak dibuang otomatis).
 - Fitur **Actions** bersifat *read-only* (tidak mendukung *rerun*, *cancel*, atau log detail inline) dan dibatasi hingga 50 workflow run terbaru.
+- Fitur **Releases** bersifat *read-only* dan dibatasi hingga 50 rilis terbaru.
 - Jika workspace yang dibuka adalah subdirektori di dalam repo atau *worktree* yang folder `.git`-nya berada di luar root workspace, watcher `.git` mungkin dilewati dengan aman dan tombol **`Refresh`** manual tetap berfungsi.
 - Hasil **PR** dan **Issues** dibatasi hingga 1.000 item terbaru dari pencarian GitHub CLI, sedangkan **Git Log** dibatasi hingga 200 commit terbaru.
 

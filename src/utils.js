@@ -117,6 +117,14 @@ function createEmptyActionsState(directory) {
   }
 }
 
+function createEmptyReleasesState(directory) {
+  return {
+    status: "idle",
+    directory: directory || "",
+    githubRepoUrl: null,
+  }
+}
+
 function getActionRunMeta(run) {
   const status = String(run?.status || "").toLowerCase()
   const conclusion = String(run?.conclusion || "").toLowerCase()
@@ -155,6 +163,7 @@ module.exports = {
   createEmptyStatusState,
   createEmptyRepoInfo,
   createEmptyActionsState,
+  createEmptyReleasesState,
   formatGithubRepoSlug,
   formatVersionLabel,
   bumpPatchVersion,

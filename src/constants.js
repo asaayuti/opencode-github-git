@@ -1,7 +1,9 @@
 const PAGE_SIZE = 30
 const SEARCH_LIMIT = 1000
 const ACTIONS_LIMIT = 50
+const RELEASES_LIMIT = 50
 const GIT_LOG_LIMIT = 200
+const MAX_RELEASE_NOTES_CHARS = 8000
 const PLUGIN_VERSION = typeof __OPENCODE_PLUGIN_VERSION__ === "string"
   ? __OPENCODE_PLUGIN_VERSION__
   : ""
@@ -29,6 +31,13 @@ const SECTIONS = [
   { id: "issues", label: "Issues" },
   { id: "prs", label: "PR" },
   { id: "actions", label: "Actions" },
+  { id: "releases", label: "Releases" },
+]
+const RELEASES_SCOPES = [
+  { id: "all", label: "All" },
+  { id: "latest", label: "Latest" },
+  { id: "draft", label: "Draft" },
+  { id: "prerelease", label: "Prerelease" },
 ]
 const ACTIONS_SCOPES = [
   { id: "all", label: "All" },
@@ -129,6 +138,8 @@ const GITHUB_ISSUE_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+$
 const GITHUB_REPO_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/
 const GITHUB_ACTIONS_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions$/
 const GITHUB_ACTION_RUN_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+$/
+const GITHUB_RELEASES_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases$/
+const GITHUB_RELEASE_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases(?:\/[^\s?#]*)?$/
 const GITHUB_COMMIT_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/commit\/[0-9a-f]{40}$/
 const GITHUB_LABEL_COLOR = /^[0-9a-f]{6}$/i
 
@@ -141,9 +152,11 @@ module.exports = {
   PAGE_SIZE,
   SEARCH_LIMIT,
   ACTIONS_LIMIT,
+  RELEASES_LIMIT,
   GIT_LOG_LIMIT,
   MAX_DIFF_LINES,
   MAX_DIFF_LINE_LENGTH,
+  MAX_RELEASE_NOTES_CHARS,
   MAX_ISSUE_LABELS,
   SEARCH_URL,
   ISSUES_SEARCH_URL,
@@ -153,6 +166,7 @@ module.exports = {
   GIT_ENV,
   SECTIONS,
   ACTIONS_SCOPES,
+  RELEASES_SCOPES,
   STATE_TABS,
   PR_STATE_TABS,
   STATUS_SCOPES,
@@ -172,6 +186,8 @@ module.exports = {
   GITHUB_REPO_URL,
   GITHUB_ACTIONS_URL,
   GITHUB_ACTION_RUN_URL,
+  GITHUB_RELEASES_URL,
+  GITHUB_RELEASE_URL,
   GITHUB_COMMIT_URL,
   GITHUB_LABEL_COLOR,
 }

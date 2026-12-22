@@ -5,6 +5,7 @@ const {
   PLUGIN_ISSUES_URL,
   PAGE_SIZE,
   ACTIONS_LIMIT,
+  RELEASES_LIMIT,
   GIT_LOG_LIMIT,
   MAX_DIFF_LINES,
   MAX_ISSUE_LABELS,
@@ -12,6 +13,7 @@ const {
   ISSUES_SEARCH_URL,
   SECTIONS,
   ACTIONS_SCOPES,
+  RELEASES_SCOPES,
   STATE_TABS,
   PR_STATE_TABS,
   STATUS_SCOPES,
@@ -26,6 +28,8 @@ const {
   GITHUB_REPO_URL,
   GITHUB_ACTIONS_URL,
   GITHUB_ACTION_RUN_URL,
+  GITHUB_RELEASES_URL,
+  GITHUB_RELEASE_URL,
   GITHUB_COMMIT_URL,
 } = require("./constants")
 const {
@@ -704,12 +708,152 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
     return entries
   }
 
+  function renderReleaseNotesPreview(view, release) {
+    const tagName = release.tagName
+    const detail = store.releaseDetails?.[tagName]
+    const frameProps = {
+      key: `release-notes-${tagName}`,
+      mt: 4,
+      ml: 19,
+      gap: 6,
+      px: 10,
+      py: 8,
+      fill: "surface-1",
+      border: "border-weak",
+      borderWidth: 1,
+      radius: 6,
+    }
+    if (!detail || detail.status === "loading") {
+      return ui.frame(frameProps, [
+        ui.text("Loading release notes…", { size: 11, color: "text-weak" }),
+      ])
+    }
+    if (detail.status === "error") {
+      return ui.frame(frameProps, [
+        ui.text(`Could not load release notes: ${detail.message}`, { size: 11, color: "#f85149", wrap: true }),
+      ])
+    }
+    const releaseUrl = detail.url || (store.releasesState.githubRepoUrl ? `${store.releasesState.githubRepoUrl}/releases/tag/${encodeURIComponent(tagName)}` : "")
+    const canOpen = Boolean(releaseUrl && GITHUB_RELEASE_URL.test(releaseUrl))
+    const infoParts = []
+    if (detail.author) infoParts.push(detail.author)
+    if (detail.publishedAt) infoParts.push(formatCommitDate(detail.publishedAt))
+    if (detail.assetsCount > 0) {
+      infoParts.push(`${detail.assetsCount} ${detail.assetsCount === 1 ? "asset" : "assets"}`)
+    }
+    return ui.frame(frameProps, [
+      ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
+        ...(infoParts.length > 0
+          ? [ui.text(infoParts.join(" · "), { size: 11, color: "text-weak", wrap: true })]
+          : []),
+        ui.spacer({ grow: 1 }),
+        ...(canOpen
+          ? [
+              ui.button({
+                key: `release-open-${tagName}`,
+                text: "Open on GitHub",
+                icon: "arrow-up-right",
+                size: "small",
+                variant: "ghost",
+                onPress: view.Handler(() => {
+                  if (GITHUB_RELEASE_URL.test(releaseUrl)) {
+                    System.OpenExternal(releaseUrl)
+                  }
+                }),
+              }),
+            ]
+          : []),
+      ]),
+      ui.text(detail.body || "No release notes.", {
+        size: 12,
+        color: detail.body ? undefined : "text-weak",
+        selectable: true,
+        wrap: true,
+      }),
+      ...(detail.truncated
+        ? [ui.text("… Release notes truncated. Open on GitHub to view full notes.", { size: 11, color: "text-weak" })]
+        : []),
+    ])
+  }
+
+  function renderReleaseRows(view, releases) {
+    if (releases.length === 0) {
+      let emptyText = "No matching releases."
+      if (!search.Text().trim()) {
+        if (store.releasesScope === "latest") emptyText = "No latest release found."
+        else if (store.releasesScope === "draft") emptyText = "No draft releases."
+        else if (store.releasesScope === "prerelease") emptyText = "No prereleases."
+        else emptyText = "No releases yet."
+      }
+      return [ui.text(emptyText, { px: 10, py: 10, color: "text-weak" })]
+    }
+    const entries = releases.slice(0, store.visible).map((release, index) => {
+      const tagName = release.tagName || `release-${index}`
+      const title = release.name || tagName
+      const isExpanded = store.expandedReleaseTag === tagName
+      const dateStr = formatCommitDate(release.publishedAt || release.createdAt)
+      const metaParts = [tagName]
+      if (dateStr) metaParts.push(release.publishedAt ? `Published ${dateStr}` : `Created ${dateStr}`)
+      const badges = []
+      if (release.isLatest) badges.push({ label: "Latest", color: "#3fb950" })
+      if (release.isDraft) badges.push({ label: "Draft", color: "border-weak" })
+      if (release.isPrerelease) badges.push({ label: "Prerelease", color: "#d29922" })
+      return ui.frame({
+        key: `release-${tagName}`,
+        gap: 3,
+        px: 10,
+        py: 8,
+        border: "border-weak",
+        borderSides: [1, 0, 0, 0],
+      }, [
+        ui.row({ gap: 6, align: "center", wrap: true }, [
+          ui.icon(isExpanded ? "chevron-down" : "chevron-right", { size: 13, color: "text-weak" }),
+          ui.button({
+            key: `release-toggle-${tagName}`,
+            text: title,
+            label: `${title} (${tagName})`,
+            help: isExpanded ? "Click to hide release notes" : "Click to preview release notes",
+            minW: 0,
+            variant: "ghost",
+            onPress: view.Handler(() => services.toggleReleaseNotes(release)),
+          }),
+          ...badges.map((badge) => ui.frame({
+            key: `release-${tagName}-${badge.label.toLowerCase()}`,
+            px: 6,
+            py: 1,
+            radius: 10,
+            border: badge.color,
+            borderWidth: 1,
+          }, [
+            ui.text(badge.label, { size: 11, color: "text-weak", noWrap: true }),
+          ])),
+        ]),
+        ui.text(metaParts.join(" · "), {
+          pl: 19, size: 12, mono: true, color: "text-weak", wrap: true,
+        }),
+        ...(isExpanded ? [renderReleaseNotesPreview(view, release)] : []),
+      ])
+    })
+    if (store.visible < releases.length) {
+      entries.push(ui.button({
+        key: "show-more-releases",
+        text: "Show more",
+        onPress: view.Handler(() => {
+          store.visible += PAGE_SIZE
+          changed.Fire()
+        }),
+      }))
+    }
+    return entries
+  }
+
   function renderPanel(view) {
-    const { state, issueState, statusState, gitState, actionsState, activeSection } = store
+    const { state, issueState, statusState, gitState, actionsState, releasesState, activeSection } = store
     const isGitTab = activeSection === "git"
     const isStatusTab = activeSection === "status"
     const isIssuesTab = activeSection === "issues"
     const isActionsTab = activeSection === "actions"
+    const isReleasesTab = activeSection === "releases"
     const query = search.Text().trim().toLowerCase()
     const tabs = state.tabs
     const issueTabs = issueState.tabs
@@ -747,6 +891,21 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
       failed: matchingActions.filter((run) => getActionRunMeta(run).bucket === "failed"),
       running: matchingActions.filter((run) => getActionRunMeta(run).bucket === "running"),
       success: matchingActions.filter((run) => getActionRunMeta(run).bucket === "success"),
+    }
+    const releasesReady = releasesState.status === "ready"
+    const matchingReleases = (releasesReady && Array.isArray(releasesState.releases) ? releasesState.releases : []).filter((rel) => {
+      const tags = [
+        rel.isLatest ? "latest" : "",
+        rel.isDraft ? "draft" : "",
+        rel.isPrerelease ? "prerelease" : "",
+      ].join(" ")
+      return `${rel.tagName || ""} ${rel.name || ""} ${tags}`.toLowerCase().includes(query)
+    })
+    const releaseBuckets = {
+      all: matchingReleases,
+      latest: matchingReleases.filter((rel) => Boolean(rel.isLatest)),
+      draft: matchingReleases.filter((rel) => Boolean(rel.isDraft)),
+      prerelease: matchingReleases.filter((rel) => Boolean(rel.isPrerelease)),
     }
     const openRows = matching("open")
     const draftRows = matching("draft")
@@ -812,6 +971,22 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
         const rows = actionBuckets[store.actionsScope] || actionBuckets.all
         content = renderActionRows(view, rows)
       }
+    } else if (isReleasesTab) {
+      if (releasesState.status === "no-workspace") {
+        content = [ui.text("Open a workspace folder to view its GitHub Releases.", { px: 10, py: 10, color: "text-weak" })]
+      } else if (releasesState.status === "no-github-repo") {
+        content = [ui.text("Current workspace does not have a GitHub remote.", { px: 10, py: 10, color: "text-weak" })]
+      } else if (releasesState.status === "idle" || releasesState.status === "loading") {
+        content = [ui.text("Loading GitHub Releases…", { px: 10, py: 10 })]
+      } else if (releasesState.status === "error") {
+        content = [
+          ui.text("Could not load GitHub Releases.", { px: 10, pt: 10 }),
+          ui.text(releasesState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
+        ]
+      } else if (releasesReady) {
+        const rows = releaseBuckets[store.releasesScope] || releaseBuckets.all
+        content = renderReleaseRows(view, rows)
+      }
     } else if (isIssuesTab) {
       if (issueState.status === "idle" || issueState.status === "loading") {
         content = [ui.text("Loading issues…", { px: 10, py: 10 })]
@@ -849,34 +1024,42 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
         ? gitState.status === "loading"
         : isActionsTab
           ? actionsState.status === "loading"
-          : isIssuesTab
-            ? issueState.status === "loading"
-            : state.status === "loading"
+          : isReleasesTab
+            ? releasesState.status === "loading"
+            : isIssuesTab
+              ? issueState.status === "loading"
+              : state.status === "loading"
     const headerTitle = isStatusTab
       ? "Git status"
       : isGitTab
         ? "Git log"
         : isActionsTab
           ? "GitHub Actions"
-          : isIssuesTab
-            ? "Authored issues"
-            : "Authored by me"
+          : isReleasesTab
+            ? "Releases"
+            : isIssuesTab
+              ? "Authored issues"
+              : "Authored by me"
     const headerGithubUrl = isStatusTab && statusState.githubRepoUrl
       ? statusState.githubRepoUrl
       : isGitTab && gitState.githubRepoUrl
         ? gitState.githubRepoUrl
         : isActionsTab && actionsState.githubRepoUrl
           ? `${actionsState.githubRepoUrl}/actions`
-          : isIssuesTab
-            ? ISSUES_SEARCH_URL
-            : SEARCH_URL
+          : isReleasesTab && releasesState.githubRepoUrl
+            ? `${releasesState.githubRepoUrl}/releases`
+            : isIssuesTab
+              ? ISSUES_SEARCH_URL
+              : SEARCH_URL
     const headerGithubLabel = (isStatusTab && statusState.githubRepoUrl) || (isGitTab && gitState.githubRepoUrl)
       ? "View repository on GitHub"
       : isActionsTab && actionsState.githubRepoUrl
         ? "View Actions on GitHub"
-        : isIssuesTab
-          ? "View authored issues on GitHub"
-          : "View authored PRs on GitHub"
+        : isReleasesTab && releasesState.githubRepoUrl
+          ? "View Releases on GitHub"
+          : isIssuesTab
+            ? "View authored issues on GitHub"
+            : "View authored PRs on GitHub"
     const rawFooterRepoUrl =
       (isStatusTab && statusState.status === "ready" && statusState.directory === store.activeDir
         ? statusState.githubRepoUrl
@@ -886,6 +1069,9 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
         : null) ||
       (isActionsTab && actionsState.status === "ready" && actionsState.directory === store.activeDir
         ? actionsState.githubRepoUrl
+        : null) ||
+      (isReleasesTab && releasesState.status === "ready" && releasesState.directory === store.activeDir
+        ? releasesState.githubRepoUrl
         : null) ||
       (store.repoInfo?.directory === store.activeDir ? store.repoInfo?.githubRepoUrl : null)
     const footerGithubRepoUrl = rawFooterRepoUrl && GITHUB_REPO_URL.test(rawFooterRepoUrl)
@@ -905,27 +1091,33 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
         ? gitState.status === "ready" && gitState.limited?.[store.gitScope]
         : isActionsTab
           ? actionsReady && Boolean(actionsState.limited)
-          : isIssuesTab
-            ? Boolean(issueState.limited)
-            : Boolean(state.limited)
+          : isReleasesTab
+            ? releasesReady && Boolean(releasesState.limited)
+            : isIssuesTab
+              ? Boolean(issueState.limited)
+              : Boolean(state.limited)
     const searchLabel = isStatusTab
       ? "Filter changed files"
       : isGitTab
         ? "Filter commits"
         : isActionsTab
           ? "Filter workflow runs"
-          : isIssuesTab
-            ? "Filter issues"
-            : "Filter pull requests"
+          : isReleasesTab
+            ? "Filter releases"
+            : isIssuesTab
+              ? "Filter issues"
+              : "Filter pull requests"
     const searchPlaceholder = isStatusTab
       ? "Filter by path or status (e.g. modified, staged, untracked)"
       : isGitTab
         ? "Filter by message, hash, author, or ref"
         : isActionsTab
           ? "Filter by workflow, title, branch, event, sha, or status"
-          : isIssuesTab
-            ? "Filter by title, repository, #number, author, or label"
-            : "Filter by title, repository, #number, or draft"
+          : isReleasesTab
+            ? "Filter by tag, name, latest, draft, or prerelease"
+            : isIssuesTab
+              ? "Filter by title, repository, #number, author, or label"
+              : "Filter by title, repository, #number, or draft"
 
     const hasConflicts = Boolean(statusState.groups?.conflicts?.length) || store.statusScope === "conflicts"
     const visibleStatusScopes = STATUS_SCOPES.filter(({ id }) => id !== "conflicts" || hasConflicts)
@@ -1004,6 +1196,22 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
                 variant: store.actionsScope === id ? "neutral" : "ghost-muted",
                 onPress: view.Handler(() => {
                   store.actionsScope = id
+                  resetVisible()
+                }),
+              })
+            }),
+          ])
+      : isReleasesTab
+        ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1", wrap: true }, [
+            ...RELEASES_SCOPES.map(({ id, label }) => {
+              const count = releaseBuckets[id]?.length || 0
+              return ui.button({
+                key: `releases-scope-${id}`,
+                text: releasesReady ? `${label}  ${count}` : label,
+                pressed: store.releasesScope === id,
+                variant: store.releasesScope === id ? "neutral" : "ghost-muted",
+                onPress: view.Handler(() => {
+                  store.releasesScope = id
                   resetVisible()
                 }),
               })
@@ -1088,7 +1296,8 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
               headerGithubUrl === SEARCH_URL ||
               headerGithubUrl === ISSUES_SEARCH_URL ||
               GITHUB_REPO_URL.test(headerGithubUrl) ||
-              GITHUB_ACTIONS_URL.test(headerGithubUrl)
+              GITHUB_ACTIONS_URL.test(headerGithubUrl) ||
+              GITHUB_RELEASES_URL.test(headerGithubUrl)
             ) {
               System.OpenExternal(headerGithubUrl)
             }
@@ -1101,6 +1310,7 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
         px: 4,
         py: 4,
         align: "center",
+        wrap: true,
         fill: "surface-1",
         border: "border-weak",
         borderWidth: 1,
@@ -1114,7 +1324,9 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
               ? (statusReady ? statusTotalCount : null)
               : id === "actions"
                 ? (actionsReady ? matchingActions.length : null)
-                : (gitState.status === "ready" ? (store.gitScope === "local" ? localCommits.length : remoteCommits.length) : null)
+                : id === "releases"
+                  ? (releasesReady ? matchingReleases.length : null)
+                  : (gitState.status === "ready" ? (store.gitScope === "local" ? localCommits.length : remoteCommits.length) : null)
         return ui.button({
           key: `section-${id}`,
           text: count !== null ? `${label}  ${count}` : label,
@@ -1141,6 +1353,12 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
               const dir = resolveDirectory()
               if (dir !== store.activeDir || store.actionsState.status === "idle") {
                 services.refreshActions(dir)
+                return
+              }
+            } else if (id === "releases") {
+              const dir = resolveDirectory()
+              if (dir !== store.activeDir || store.releasesState.status === "idle") {
+                services.refreshReleases(dir)
                 return
               }
             } else if (id === "issues") {
@@ -1177,9 +1395,11 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
               ? `git-${store.gitScope}-${gitState.directory}`
               : isActionsTab
                 ? `actions-${store.actionsScope}-${actionsState.directory}`
-                : isIssuesTab
-                  ? `issues-${store.issueScope}`
-                  : store.selectedTab,
+                : isReleasesTab
+                  ? `releases-${store.releasesScope}-${releasesState.directory}`
+                  : isIssuesTab
+                    ? `issues-${store.issueScope}`
+                    : store.selectedTab,
           w: "full",
           grow: 1,
           minH: 0,
@@ -1193,9 +1413,11 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
                 ? `Showing up to ${GIT_LOG_LIMIT} recent commits.`
                 : isActionsTab
                   ? `Showing up to ${ACTIONS_LIMIT} recent workflow runs.`
-                  : isIssuesTab
-                    ? "Showing up to 1,000 recent issues from GitHub search."
-                    : "Showing up to 1,000 recent PRs from GitHub search.",
+                  : isReleasesTab
+                    ? `Showing up to ${RELEASES_LIMIT} recent releases.`
+                    : isIssuesTab
+                      ? "Showing up to 1,000 recent issues from GitHub search."
+                      : "Showing up to 1,000 recent PRs from GitHub search.",
               { color: "text-weak" },
             ),
           ]

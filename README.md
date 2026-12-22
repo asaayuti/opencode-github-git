@@ -14,7 +14,7 @@ opencode plugin add github:asaayuti/opencode-github-git
 
 ## Features
 
-The **GitHub & Git** panel provides five sections in the top switcher in the order **`Git Log | Status | Issues | PR | Actions`** (the default active section when the panel first opens is **`Git Log`**):
+The **GitHub & Git** panel provides six sections in the top switcher in the order **`Git Log | Status | Issues | PR | Actions | Releases`** (the default active section when the panel first opens is **`Git Log`**):
 
 - **Git Log**
   - Displays up to 200 recent commits for both **`Local`** and **`Remote`** scopes.
@@ -37,6 +37,10 @@ The **GitHub & Git** panel provides five sections in the top switcher in the ord
   - Lists up to 50 recent workflow runs for the active GitHub repository via `gh run list --repo <owner/repo>`.
   - **`All`**, **`Failed`**, **`Running`**, and **`Success`** filter sub-tabs, plus search by workflow, title, branch, event, SHA, or status.
   - Click any run row to open the workflow run on GitHub.
+- **Releases** *(read-only)*
+  - Lists up to 50 recent releases for the active GitHub repository via `gh release list --repo <owner/repo>`.
+  - **`All`**, **`Latest`**, **`Draft`**, and **`Prerelease`** filter sub-tabs, badges, and search by tag, name, or status.
+  - Click any release row to toggle inline release notes preview (`gh release view`) with an **`Open on GitHub`** button.
 - **Repository link & project version in footer**
   - Displays a quick link to the active workspace's GitHub repository (`owner/repo`) on the left and the active project's version on the right (detected from `package.json`, `plugin.toml`, `Cargo.toml`, `pyproject.toml`, or fallback to the latest Git tag) across all tabs.
 - **About page**
@@ -47,13 +51,13 @@ The **GitHub & Git** panel provides five sections in the top switcher in the ord
   - Workspace file edits and `.git/index` changes silently refresh **`Status`** only (including any currently expanded diff).
   - Ignores noise files (`*.lock`, `objects/`, `COMMIT_EDITMSG`).
   - Queues refreshes while the window is hidden (`App.VisibilityChanged`) and flushes them as soon as it becomes visible again.
-  - **`PR`**, **`Issues`**, and **`Actions`** remain manually refreshed via the **`Refresh`** button.
+  - **`PR`**, **`Issues`**, **`Actions`**, and **`Releases`** remain manually refreshed via the **`Refresh`** button.
 
 ## Prerequisites
 
 - **OpenCode Desktop** with GUI plugin support (`contract = "1.21"`).
 - **`git`** available on `PATH` (for **Git Log** and **Status**).
-- **GitHub CLI (`gh`)** available on `PATH` and authenticated (`gh auth login`) for **PR**, **Issues**, and **Actions**.
+- **GitHub CLI (`gh`)** available on `PATH` and authenticated (`gh auth login`) for **PR**, **Issues**, **Actions**, and **Releases**.
 - **Node.js** (only required when rebuilding `init.js` from `src/`; zero external npm dependencies).
 
 ## File Structure
@@ -153,6 +157,7 @@ The pre-built `init.js` is committed to the repository, so you do not need to re
 
 - **Discard** in **Status** applies only to unstaged and untracked entries (staged changes must be unstaged first, and conflicts are never discarded automatically).
 - **Actions** is *read-only* (no rerun, cancel, or inline log view) and is limited to the 50 most recent workflow runs.
+- **Releases** is *read-only* and is limited to the 50 most recent releases.
 - If the active workspace is a subdirectory inside a repository or a *worktree* whose `.git` directory sits outside the workspace root, `.git` watchers may be safely skipped and the manual **`Refresh`** button continues to work.
 - **PR** and **Issues** are capped at the 1,000 most recent results from GitHub CLI search, and **Git Log** is capped at the 200 most recent commits.
 
