@@ -23,7 +23,7 @@ const {
   parseProjectVersion,
 } = require("./parsers")
 
-function createDataServices({ Process, Workspace, Composer, Sessions, Server, Layout, store, changed, resolveDirectory }) {
+function createDataServices({ Process, Workspace, Composer, Sessions, Server, Layout, Dialog, store, changed, resolveDirectory }) {
   let prReqId = 0
   let issuesReqId = 0
   let statusReqId = 0
@@ -995,6 +995,136 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
     sendPromptToSession(prompt, "push", "Push prompt sent to session.")
   }
 
+  function discardEntry(entry) {
+    if (!entry || store.gitAction?.busy) return
+    if (entry.group !== "unstaged" && entry.group !== "untracked") return
+    const statusState = store.statusState
+    const dir = statusState.repoRoot || store.activeDir
+    if (!dir) return
+    if (!Dialog?.ConfirmAsync) {
+      store.gitAction = {
+        busy: false,
+        kind: null,
+        error: "Confirmation dialog is unavailable — discard aborted for safety.",
+        message: null,
+      }
+      changed.Fire()
+      return
+    }
+    const isUntracked = entry.group === "untracked"
+    const isDir = isUntracked && entry.path.endsWith("/")
+    const actionDir = store.activeDir
+    task.spawn(async () => {
+      let confirmed = false
+      try {
+        confirmed = Boolean(await Dialog.ConfirmAsync({
+          title: isUntracked
+            ? (isDir ? "Delete untracked directory?" : "Delete untracked file?")
+            : "Discard changes?",
+          body: isUntracked
+            ? `This will permanently delete "${entry.path}". This cannot be undone.`
+            : `This will permanently discard unstaged changes to "${entry.path}". This cannot be undone.`,
+          confirmLabel: isUntracked ? "Delete" : "Discard",
+          cancelLabel: "Cancel",
+          destructive: true,
+        }))
+      } catch {
+        confirmed = false
+      }
+      if (!confirmed || store.activeDir !== actionDir || store.gitAction?.busy) return
+      const args = isUntracked
+        ? ["clean", "-fd", "--", entry.path]
+        : ["restore", "--worktree", "--", entry.path]
+      runGitAction(args, {
+        onSuccess: () => (isUntracked ? `Deleted ${entry.path}.` : `Discarded changes to ${entry.path}.`),
+      })
+    })
+  }
+
+  function discardAll() {
+    if (store.gitAction?.busy) return
+    const statusState = store.statusState
+    const dir = statusState.repoRoot || store.activeDir
+    if (!dir || statusState.status !== "ready") return
+    const unstagedEntries = statusState.groups?.unstaged || []
+    const untrackedEntries = statusState.groups?.untracked || []
+    if (unstagedEntries.length === 0 && untrackedEntries.length === 0) return
+    if (!Dialog?.ConfirmAsync) {
+      store.gitAction = {
+        busy: false,
+        kind: null,
+        error: "Confirmation dialog is unavailable — discard aborted for safety.",
+        message: null,
+      }
+      changed.Fire()
+      return
+    }
+    const parts = []
+    if (unstagedEntries.length > 0) {
+      parts.push(`restore ${unstagedEntries.length} modified/deleted ${unstagedEntries.length === 1 ? "file" : "files"}`)
+    }
+    if (untrackedEntries.length > 0) {
+      parts.push(`permanently delete ${untrackedEntries.length} untracked ${untrackedEntries.length === 1 ? "entry" : "entries"}`)
+    }
+    const actionDir = store.activeDir
+    task.spawn(async () => {
+      let confirmed = false
+      try {
+        confirmed = Boolean(await Dialog.ConfirmAsync({
+          title: "Discard all unstaged changes?",
+          body: `This will ${parts.join(" and ")}. Staged changes and conflicts are not affected. This cannot be undone.`,
+          confirmLabel: "Discard all",
+          cancelLabel: "Cancel",
+          destructive: true,
+        }))
+      } catch {
+        confirmed = false
+      }
+      if (!confirmed || store.activeDir !== actionDir || store.gitAction?.busy) return
+      store.gitAction = { busy: true, kind: "discard", error: null, message: null }
+      changed.Fire()
+      try {
+        if (unstagedEntries.length > 0) {
+          const restoreRes = await runGit(dir, ["restore", "--worktree", "--", ...unstagedEntries.map((e) => e.path)], 30)
+          if (store.activeDir !== actionDir) return
+          if (!restoreRes.ok) {
+            const detail = String(restoreRes.stderr || restoreRes.stdout || restoreRes.error || "git restore failed.").trim().slice(0, 500)
+            store.gitAction = { busy: false, kind: null, error: detail, message: null }
+            changed.Fire()
+            return
+          }
+        }
+        if (untrackedEntries.length > 0) {
+          const cleanRes = await runGit(dir, ["clean", "-fd", "--", ...untrackedEntries.map((e) => e.path)], 30)
+          if (store.activeDir !== actionDir) return
+          if (!cleanRes.ok) {
+            const detail = String(cleanRes.stderr || cleanRes.stdout || cleanRes.error || "git clean failed.").trim().slice(0, 500)
+            store.gitAction = { busy: false, kind: null, error: detail, message: null }
+            changed.Fire()
+            return
+          }
+        }
+        const total = unstagedEntries.length + untrackedEntries.length
+        store.gitAction = {
+          busy: false,
+          kind: null,
+          error: null,
+          message: `Discarded ${total} ${total === 1 ? "change" : "changes"}.`,
+        }
+        refreshStatus(actionDir, { silent: true })
+      } catch (error) {
+        if (store.activeDir !== actionDir) return
+        store.gitAction = {
+          busy: false,
+          kind: null,
+          error: String(error.message || error).slice(0, 500),
+          message: null,
+        }
+      }
+      changed.Fire()
+    })
+  }
+
   function refreshActiveSection(options) {
     if (!options?.silent && store.activeDir) {
       refreshRepoInfo(store.activeDir, { force: true })
@@ -1023,6 +1153,8 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
     unstageEntry,
     stageAll,
     unstageAll,
+    discardEntry,
+    discardAll,
     commitChanges,
     pushChanges,
   }

@@ -20,6 +20,7 @@ module.exports = plugin.defineWindow((ctx) => {
   let Workspace = null
   let App = null
   let Server = null
+  let Dialog = null
   try {
     Workspace = ctx.GetService("Workspace")
   } catch {}
@@ -28,6 +29,9 @@ module.exports = plugin.defineWindow((ctx) => {
   } catch {}
   try {
     Server = ctx.GetService("Server")
+  } catch {}
+  try {
+    Dialog = ctx.GetService("Dialog")
   } catch {}
 
   const changed = ctx.CreateSignal()
@@ -78,6 +82,7 @@ module.exports = plugin.defineWindow((ctx) => {
     Sessions,
     Server,
     Layout,
+    Dialog,
     store,
     changed,
     resolveDirectory,

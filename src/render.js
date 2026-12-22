@@ -360,6 +360,20 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
           onPress: view.Handler(() => services.toggleDiff(entry)),
         }),
         ui.spacer({ grow: 1 }),
+        ...(entry.group === "unstaged" || entry.group === "untracked"
+          ? [
+              ui.iconButton({
+                key: `discard-${entry.key}`,
+                icon: entry.group === "untracked" ? "trash" : "arrow-undo-down",
+                label: entry.group === "untracked" ? `Delete ${displayPath}` : `Discard changes to ${displayPath}`,
+                help: entry.group === "untracked" ? "Delete untracked file" : "Discard unstaged changes",
+                size: "small",
+                variant: "ghost",
+                disabled: busy,
+                onPress: view.Handler(() => services.discardEntry(entry)),
+              }),
+            ]
+          : []),
         ui.iconButton({
           key: isStaged ? `unstage-${entry.key}` : `stage-${entry.key}`,
           icon: isStaged ? "minus" : "plus",
@@ -870,10 +884,11 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
     const visibleStatusScopes = STATUS_SCOPES.filter(({ id }) => id !== "conflicts" || hasConflicts)
 
     const rawStagedTotal = statusReady ? (statusState.groups?.staged?.length || 0) : 0
+    const rawDiscardableTotal = statusReady
+      ? (statusState.groups?.unstaged?.length || 0) + (statusState.groups?.untracked?.length || 0)
+      : 0
     const rawUnstagedTotal = statusReady
-      ? (statusState.groups?.unstaged?.length || 0) +
-        (statusState.groups?.untracked?.length || 0) +
-        (statusState.groups?.conflicts?.length || 0)
+      ? rawDiscardableTotal + (statusState.groups?.conflicts?.length || 0)
       : 0
     const gitActionBusy = Boolean(store.gitAction?.busy)
     const subTabRow = isStatusTab
@@ -894,6 +909,20 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
           ...(statusReady && (rawUnstagedTotal > 0 || rawStagedTotal > 0)
             ? [
                 ui.spacer({ grow: 1 }),
+                ...(rawDiscardableTotal > 0
+                  ? [
+                      ui.button({
+                        key: "status-discard-all",
+                        text: "Discard all",
+                        icon: "arrow-undo-down",
+                        size: "small",
+                        variant: "ghost",
+                        disabled: gitActionBusy,
+                        help: "Discard all unstaged and untracked changes (with confirmation)",
+                        onPress: view.Handler(services.discardAll),
+                      }),
+                    ]
+                  : []),
                 ...(rawUnstagedTotal > 0
                   ? [
                       ui.button({

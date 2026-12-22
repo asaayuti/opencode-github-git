@@ -629,7 +629,7 @@
         parseProjectVersion,
       } = __require("src/parsers.js")
 
-      function createDataServices({ Process, Workspace, Composer, Sessions, Server, Layout, store, changed, resolveDirectory }) {
+      function createDataServices({ Process, Workspace, Composer, Sessions, Server, Layout, Dialog, store, changed, resolveDirectory }) {
         let prReqId = 0
         let issuesReqId = 0
         let statusReqId = 0
@@ -1601,6 +1601,136 @@
           sendPromptToSession(prompt, "push", "Push prompt sent to session.")
         }
 
+        function discardEntry(entry) {
+          if (!entry || store.gitAction?.busy) return
+          if (entry.group !== "unstaged" && entry.group !== "untracked") return
+          const statusState = store.statusState
+          const dir = statusState.repoRoot || store.activeDir
+          if (!dir) return
+          if (!Dialog?.ConfirmAsync) {
+            store.gitAction = {
+              busy: false,
+              kind: null,
+              error: "Confirmation dialog is unavailable — discard aborted for safety.",
+              message: null,
+            }
+            changed.Fire()
+            return
+          }
+          const isUntracked = entry.group === "untracked"
+          const isDir = isUntracked && entry.path.endsWith("/")
+          const actionDir = store.activeDir
+          task.spawn(async () => {
+            let confirmed = false
+            try {
+              confirmed = Boolean(await Dialog.ConfirmAsync({
+                title: isUntracked
+                  ? (isDir ? "Delete untracked directory?" : "Delete untracked file?")
+                  : "Discard changes?",
+                body: isUntracked
+                  ? `This will permanently delete "${entry.path}". This cannot be undone.`
+                  : `This will permanently discard unstaged changes to "${entry.path}". This cannot be undone.`,
+                confirmLabel: isUntracked ? "Delete" : "Discard",
+                cancelLabel: "Cancel",
+                destructive: true,
+              }))
+            } catch {
+              confirmed = false
+            }
+            if (!confirmed || store.activeDir !== actionDir || store.gitAction?.busy) return
+            const args = isUntracked
+              ? ["clean", "-fd", "--", entry.path]
+              : ["restore", "--worktree", "--", entry.path]
+            runGitAction(args, {
+              onSuccess: () => (isUntracked ? `Deleted ${entry.path}.` : `Discarded changes to ${entry.path}.`),
+            })
+          })
+        }
+
+        function discardAll() {
+          if (store.gitAction?.busy) return
+          const statusState = store.statusState
+          const dir = statusState.repoRoot || store.activeDir
+          if (!dir || statusState.status !== "ready") return
+          const unstagedEntries = statusState.groups?.unstaged || []
+          const untrackedEntries = statusState.groups?.untracked || []
+          if (unstagedEntries.length === 0 && untrackedEntries.length === 0) return
+          if (!Dialog?.ConfirmAsync) {
+            store.gitAction = {
+              busy: false,
+              kind: null,
+              error: "Confirmation dialog is unavailable — discard aborted for safety.",
+              message: null,
+            }
+            changed.Fire()
+            return
+          }
+          const parts = []
+          if (unstagedEntries.length > 0) {
+            parts.push(`restore ${unstagedEntries.length} modified/deleted ${unstagedEntries.length === 1 ? "file" : "files"}`)
+          }
+          if (untrackedEntries.length > 0) {
+            parts.push(`permanently delete ${untrackedEntries.length} untracked ${untrackedEntries.length === 1 ? "entry" : "entries"}`)
+          }
+          const actionDir = store.activeDir
+          task.spawn(async () => {
+            let confirmed = false
+            try {
+              confirmed = Boolean(await Dialog.ConfirmAsync({
+                title: "Discard all unstaged changes?",
+                body: `This will ${parts.join(" and ")}. Staged changes and conflicts are not affected. This cannot be undone.`,
+                confirmLabel: "Discard all",
+                cancelLabel: "Cancel",
+                destructive: true,
+              }))
+            } catch {
+              confirmed = false
+            }
+            if (!confirmed || store.activeDir !== actionDir || store.gitAction?.busy) return
+            store.gitAction = { busy: true, kind: "discard", error: null, message: null }
+            changed.Fire()
+            try {
+              if (unstagedEntries.length > 0) {
+                const restoreRes = await runGit(dir, ["restore", "--worktree", "--", ...unstagedEntries.map((e) => e.path)], 30)
+                if (store.activeDir !== actionDir) return
+                if (!restoreRes.ok) {
+                  const detail = String(restoreRes.stderr || restoreRes.stdout || restoreRes.error || "git restore failed.").trim().slice(0, 500)
+                  store.gitAction = { busy: false, kind: null, error: detail, message: null }
+                  changed.Fire()
+                  return
+                }
+              }
+              if (untrackedEntries.length > 0) {
+                const cleanRes = await runGit(dir, ["clean", "-fd", "--", ...untrackedEntries.map((e) => e.path)], 30)
+                if (store.activeDir !== actionDir) return
+                if (!cleanRes.ok) {
+                  const detail = String(cleanRes.stderr || cleanRes.stdout || cleanRes.error || "git clean failed.").trim().slice(0, 500)
+                  store.gitAction = { busy: false, kind: null, error: detail, message: null }
+                  changed.Fire()
+                  return
+                }
+              }
+              const total = unstagedEntries.length + untrackedEntries.length
+              store.gitAction = {
+                busy: false,
+                kind: null,
+                error: null,
+                message: `Discarded ${total} ${total === 1 ? "change" : "changes"}.`,
+              }
+              refreshStatus(actionDir, { silent: true })
+            } catch (error) {
+              if (store.activeDir !== actionDir) return
+              store.gitAction = {
+                busy: false,
+                kind: null,
+                error: String(error.message || error).slice(0, 500),
+                message: null,
+              }
+            }
+            changed.Fire()
+          })
+        }
+
         function refreshActiveSection(options) {
           if (!options?.silent && store.activeDir) {
             refreshRepoInfo(store.activeDir, { force: true })
@@ -1629,6 +1759,8 @@
           unstageEntry,
           stageAll,
           unstageAll,
+          discardEntry,
+          discardAll,
           commitChanges,
           pushChanges,
         }
@@ -2133,6 +2265,20 @@
                 onPress: view.Handler(() => services.toggleDiff(entry)),
               }),
               ui.spacer({ grow: 1 }),
+              ...(entry.group === "unstaged" || entry.group === "untracked"
+                ? [
+                    ui.iconButton({
+                      key: `discard-${entry.key}`,
+                      icon: entry.group === "untracked" ? "trash" : "arrow-undo-down",
+                      label: entry.group === "untracked" ? `Delete ${displayPath}` : `Discard changes to ${displayPath}`,
+                      help: entry.group === "untracked" ? "Delete untracked file" : "Discard unstaged changes",
+                      size: "small",
+                      variant: "ghost",
+                      disabled: busy,
+                      onPress: view.Handler(() => services.discardEntry(entry)),
+                    }),
+                  ]
+                : []),
               ui.iconButton({
                 key: isStaged ? `unstage-${entry.key}` : `stage-${entry.key}`,
                 icon: isStaged ? "minus" : "plus",
@@ -2643,10 +2789,11 @@
           const visibleStatusScopes = STATUS_SCOPES.filter(({ id }) => id !== "conflicts" || hasConflicts)
 
           const rawStagedTotal = statusReady ? (statusState.groups?.staged?.length || 0) : 0
+          const rawDiscardableTotal = statusReady
+            ? (statusState.groups?.unstaged?.length || 0) + (statusState.groups?.untracked?.length || 0)
+            : 0
           const rawUnstagedTotal = statusReady
-            ? (statusState.groups?.unstaged?.length || 0) +
-              (statusState.groups?.untracked?.length || 0) +
-              (statusState.groups?.conflicts?.length || 0)
+            ? rawDiscardableTotal + (statusState.groups?.conflicts?.length || 0)
             : 0
           const gitActionBusy = Boolean(store.gitAction?.busy)
           const subTabRow = isStatusTab
@@ -2667,6 +2814,20 @@
                 ...(statusReady && (rawUnstagedTotal > 0 || rawStagedTotal > 0)
                   ? [
                       ui.spacer({ grow: 1 }),
+                      ...(rawDiscardableTotal > 0
+                        ? [
+                            ui.button({
+                              key: "status-discard-all",
+                              text: "Discard all",
+                              icon: "arrow-undo-down",
+                              size: "small",
+                              variant: "ghost",
+                              disabled: gitActionBusy,
+                              help: "Discard all unstaged and untracked changes (with confirmation)",
+                              onPress: view.Handler(services.discardAll),
+                            }),
+                          ]
+                        : []),
                       ...(rawUnstagedTotal > 0
                         ? [
                             ui.button({
@@ -3064,6 +3225,7 @@
         let Workspace = null
         let App = null
         let Server = null
+        let Dialog = null
         try {
           Workspace = ctx.GetService("Workspace")
         } catch {}
@@ -3072,6 +3234,9 @@
         } catch {}
         try {
           Server = ctx.GetService("Server")
+        } catch {}
+        try {
+          Dialog = ctx.GetService("Dialog")
         } catch {}
 
         const changed = ctx.CreateSignal()
@@ -3122,6 +3287,7 @@
           Sessions,
           Server,
           Layout,
+          Dialog,
           store,
           changed,
           resolveDirectory,

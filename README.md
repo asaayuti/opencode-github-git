@@ -24,7 +24,7 @@ The **GitHub & Git** panel provides five sections in the top switcher in the ord
 - **Status**
   - Reads repository status with `git --no-optional-locks status --porcelain=v2 -z --branch`.
   - Groups changes into **`Conflicts`**, **`Staged`**, **`Changes`**, and **`Untracked`**, with scope sub-tabs (`All`, `Staged`, `Changes`, `Untracked`, and `Conflicts`).
-  - Supports **Stage / Unstage** per file (plus **`Stage all`** / **`Unstage all`**) and **`Commit`** / **`Push`** action buttons (showing `↑N` ahead count) that send a prompt directly to the active OpenCode session and run it automatically (falling back to the draft composer when no session is active).
+  - Supports **Stage / Unstage** per file (plus **`Stage all`** / **`Unstage all`**), **Discard** per file / **`Discard all`** (with destructive confirmation via `Dialog.ConfirmAsync`, leaving staged changes and conflicts untouched), and **`Commit`** / **`Push`** action buttons (showing `↑N` ahead count) that send a prompt directly to the active OpenCode session and run it automatically (falling back to the draft composer when no session is active).
   - Click any file row to toggle an **inline diff preview** (up to 200 lines, 400 characters per line; supports renames, untracked files, conflicts, binary detection, and notices for untracked directories).
 - **Issues**
   - Lists issues authored by `@me` via `gh search issues --author @me --archived=false` (up to 1,000 results).
@@ -151,7 +151,7 @@ The pre-built `init.js` is committed to the repository, so you do not need to re
 
 ## Limitations
 
-- **Status** does not include a discard action.
+- **Discard** in **Status** applies only to unstaged and untracked entries (staged changes must be unstaged first, and conflicts are never discarded automatically).
 - **Actions** is *read-only* (no rerun, cancel, or inline log view) and is limited to the 50 most recent workflow runs.
 - If the active workspace is a subdirectory inside a repository or a *worktree* whose `.git` directory sits outside the workspace root, `.git` watchers may be safely skipped and the manual **`Refresh`** button continues to work.
 - **PR** and **Issues** are capped at the 1,000 most recent results from GitHub CLI search, and **Git Log** is capped at the 200 most recent commits.
