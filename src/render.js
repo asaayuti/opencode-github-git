@@ -24,6 +24,7 @@ const {
   formatCommitDate,
   formatSyncSummary,
   formatStatusSyncSummary,
+  formatGithubRepoSlug,
   shortDirName,
   getStatusCodeMeta,
 } = require("./utils")
@@ -558,6 +559,18 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
       : isIssuesTab
         ? "View authored issues on GitHub"
         : "View authored PRs on GitHub"
+    const rawFooterRepoUrl =
+      (isStatusTab && statusState.status === "ready" && statusState.directory === store.activeDir
+        ? statusState.githubRepoUrl
+        : null) ||
+      (isGitTab && gitState.status === "ready" && gitState.directory === store.activeDir
+        ? gitState.githubRepoUrl
+        : null) ||
+      (store.repoInfo?.directory === store.activeDir ? store.repoInfo?.githubRepoUrl : null)
+    const footerGithubRepoUrl = rawFooterRepoUrl && GITHUB_REPO_URL.test(rawFooterRepoUrl)
+      ? rawFooterRepoUrl
+      : null
+    const footerRepoSlug = footerGithubRepoUrl ? formatGithubRepoSlug(footerGithubRepoUrl) : ""
     const showLimitNote = isStatusTab
       ? false
       : isGitTab
@@ -774,6 +787,36 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
                   : "Showing up to 1,000 recent PRs from GitHub search.",
               { color: "text-weak" },
             ),
+          ]
+        : []),
+      ...(footerGithubRepoUrl
+        ? [
+            ui.row({
+              key: "footer-repo-link",
+              w: "full",
+              gap: 6,
+              px: 10,
+              py: 4,
+              align: "center",
+              border: "border-weak",
+              borderSides: [1, 0, 0, 0],
+            }, [
+              ui.icon("github", { size: 13, color: "text-weak" }),
+              ui.button({
+                key: "footer-repo-button",
+                text: footerRepoSlug,
+                label: `View repository on GitHub: ${footerRepoSlug}`,
+                help: footerGithubRepoUrl,
+                size: "small",
+                variant: "ghost-muted",
+                minW: 0,
+                onPress: view.Handler(() => {
+                  if (GITHUB_REPO_URL.test(footerGithubRepoUrl)) {
+                    System.OpenExternal(footerGithubRepoUrl)
+                  }
+                }),
+              }),
+            ]),
           ]
         : []),
     ])

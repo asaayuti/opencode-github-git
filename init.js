@@ -206,6 +206,19 @@
         }
       }
 
+      function createEmptyRepoInfo(directory) {
+        return {
+          status: "idle",
+          directory: directory || "",
+          githubRepoUrl: null,
+        }
+      }
+
+      function formatGithubRepoSlug(url) {
+        if (!url || !GITHUB_REPO_URL.test(url)) return ""
+        return url.slice("https://github.com/".length)
+      }
+
       function getStatusCodeMeta(code, group) {
         if (group === "conflicts") return STATUS_CODE_META.U
         if (group === "untracked") return STATUS_CODE_META["??"]
@@ -230,6 +243,8 @@
         shortDirName,
         createEmptyGitState,
         createEmptyStatusState,
+        createEmptyRepoInfo,
+        formatGithubRepoSlug,
         getStatusCodeMeta,
         findStatusEntryByKey,
       }
@@ -486,10 +501,12 @@
         let statusReqId = 0
         let diffReqId = 0
         let gitReqId = 0
+        let repoReqId = 0
         let prInFlight = false
         let issuesInFlight = false
         let statusInFlight = false
         let gitInFlight = false
+        let repoInFlight = false
 
         function runGit(dir, args, timeout = 15) {
           return Process.RunAsync({
@@ -505,8 +522,78 @@
           gitReqId += 1
           statusReqId += 1
           diffReqId += 1
+          repoReqId += 1
           statusInFlight = false
           gitInFlight = false
+          repoInFlight = false
+        }
+
+        function syncRepoInfo(dir, githubRepoUrl) {
+          if (dir !== store.activeDir) return
+          repoReqId += 1
+          repoInFlight = false
+          store.repoInfo = {
+            status: "ready",
+            directory: dir,
+            githubRepoUrl: githubRepoUrl || null,
+          }
+        }
+
+        async function resolveRemoteGithubUrl(repoRoot, preferredUpstream) {
+          const remotesRes = await runGit(repoRoot, ["remote"])
+          const remotes = remotesRes.ok
+            ? remotesRes.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+            : []
+          let remoteName = ""
+          if (preferredUpstream) {
+            const slash = preferredUpstream.indexOf("/")
+            remoteName = slash > 0 ? preferredUpstream.slice(0, slash) : ""
+          }
+          if (!remoteName && remotes.length > 0) {
+            remoteName = remotes.includes("origin") ? "origin" : remotes[0]
+          }
+          const remoteUrlRes = remoteName
+            ? await runGit(repoRoot, ["remote", "get-url", remoteName])
+            : { ok: false, stdout: "" }
+          return remoteUrlRes.ok ? parseGithubRepoUrl(remoteUrlRes.stdout) : null
+        }
+
+        async function loadRepoInfo(dir) {
+          const topResult = await runGit(dir, ["rev-parse", "--show-toplevel"])
+          if (!topResult.ok) return { status: "ready", directory: dir, githubRepoUrl: null }
+          const repoRoot = topResult.stdout.trim() || dir
+          const upstreamRes = await runGit(repoRoot, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+          const upstream = upstreamRes.ok ? upstreamRes.stdout.trim() : ""
+          const githubRepoUrl = await resolveRemoteGithubUrl(repoRoot, upstream)
+          return { status: "ready", directory: dir, githubRepoUrl }
+        }
+
+        function refreshRepoInfo(targetDir) {
+          const dir = resolveDirectory(targetDir)
+          if (!dir) {
+            repoReqId += 1
+            repoInFlight = false
+            store.repoInfo = { status: "ready", directory: "", githubRepoUrl: null }
+            return
+          }
+          if (repoInFlight && store.repoInfo?.directory === dir) return
+          if (store.repoInfo?.directory === dir && store.repoInfo?.status === "ready") return
+          const reqId = ++repoReqId
+          repoInFlight = true
+          store.repoInfo = { status: "loading", directory: dir, githubRepoUrl: null }
+          task.spawn(async () => {
+            try {
+              const next = await loadRepoInfo(dir)
+              if (reqId !== repoReqId) return
+              store.repoInfo = next
+              repoInFlight = false
+            } catch {
+              if (reqId !== repoReqId) return
+              store.repoInfo = { status: "ready", directory: dir, githubRepoUrl: null }
+              repoInFlight = false
+            }
+            changed.Fire()
+          })
         }
 
         function refresh(options) {
@@ -767,6 +854,7 @@
               if (reqId !== statusReqId) return
               store.statusState = next
               statusInFlight = false
+              syncRepoInfo(dir, next.githubRepoUrl)
               if (store.expandedDiffKey) {
                 const existing = findStatusEntryByKey(next, store.expandedDiffKey)
                 if (existing) {
@@ -938,6 +1026,7 @@
               if (reqId !== gitReqId) return
               store.gitState = { ...next, fetching: false }
               gitInFlight = false
+              syncRepoInfo(dir, next.githubRepoUrl)
             } catch (error) {
               if (reqId !== gitReqId) return
               gitInFlight = false
@@ -978,6 +1067,7 @@
               if (reqId !== gitReqId) return
               gitInFlight = false
               store.gitState = { ...next, fetching: false, fetchError: null }
+              syncRepoInfo(store.gitState.directory || dir, next.githubRepoUrl)
             } catch (error) {
               if (reqId !== gitReqId) return
               gitInFlight = false
@@ -1005,6 +1095,7 @@
           refreshIssues,
           refreshStatus,
           refreshGit,
+          refreshRepoInfo,
           refreshActiveSection,
           loadDiff,
           toggleDiff,
@@ -1175,6 +1266,7 @@
         formatCommitDate,
         formatSyncSummary,
         formatStatusSyncSummary,
+        formatGithubRepoSlug,
         shortDirName,
         getStatusCodeMeta,
       } = __require("src/utils.js")
@@ -1709,6 +1801,18 @@
             : isIssuesTab
               ? "View authored issues on GitHub"
               : "View authored PRs on GitHub"
+          const rawFooterRepoUrl =
+            (isStatusTab && statusState.status === "ready" && statusState.directory === store.activeDir
+              ? statusState.githubRepoUrl
+              : null) ||
+            (isGitTab && gitState.status === "ready" && gitState.directory === store.activeDir
+              ? gitState.githubRepoUrl
+              : null) ||
+            (store.repoInfo?.directory === store.activeDir ? store.repoInfo?.githubRepoUrl : null)
+          const footerGithubRepoUrl = rawFooterRepoUrl && GITHUB_REPO_URL.test(rawFooterRepoUrl)
+            ? rawFooterRepoUrl
+            : null
+          const footerRepoSlug = footerGithubRepoUrl ? formatGithubRepoSlug(footerGithubRepoUrl) : ""
           const showLimitNote = isStatusTab
             ? false
             : isGitTab
@@ -1927,6 +2031,36 @@
                   ),
                 ]
               : []),
+            ...(footerGithubRepoUrl
+              ? [
+                  ui.row({
+                    key: "footer-repo-link",
+                    w: "full",
+                    gap: 6,
+                    px: 10,
+                    py: 4,
+                    align: "center",
+                    border: "border-weak",
+                    borderSides: [1, 0, 0, 0],
+                  }, [
+                    ui.icon("github", { size: 13, color: "text-weak" }),
+                    ui.button({
+                      key: "footer-repo-button",
+                      text: footerRepoSlug,
+                      label: `View repository on GitHub: ${footerRepoSlug}`,
+                      help: footerGithubRepoUrl,
+                      size: "small",
+                      variant: "ghost-muted",
+                      minW: 0,
+                      onPress: view.Handler(() => {
+                        if (GITHUB_REPO_URL.test(footerGithubRepoUrl)) {
+                          System.OpenExternal(footerGithubRepoUrl)
+                        }
+                      }),
+                    }),
+                  ]),
+                ]
+              : []),
           ])
         }
 
@@ -1943,7 +2077,7 @@
       const plugin = require("@opencode/plugin")
       const ui = require("@opencode/ui")
       const { PAGE_SIZE } = __require("src/constants.js")
-      const { createEmptyGitState, createEmptyStatusState } = __require("src/utils.js")
+      const { createEmptyGitState, createEmptyStatusState, createEmptyRepoInfo } = __require("src/utils.js")
       const { createDataServices } = __require("src/services.js")
       const { createGitWatcher } = __require("src/watchers.js")
       const { createRenderer } = __require("src/render.js")
@@ -1970,6 +2104,7 @@
           issueState: { status: "idle" },
           statusState: createEmptyStatusState(""),
           gitState: createEmptyGitState(""),
+          repoInfo: createEmptyRepoInfo(""),
           expandedDiffKey: null,
           diffState: { key: null, status: "idle" },
           activeSection: "prs",
@@ -2032,6 +2167,7 @@
           watcher.setup(nextDir)
           store.gitState = createEmptyGitState(nextDir)
           store.statusState = createEmptyStatusState(nextDir)
+          store.repoInfo = createEmptyRepoInfo(nextDir)
           store.expandedDiffKey = null
           store.diffState = { key: null, status: "idle" }
           if (store.activeSection === "git") {
@@ -2071,9 +2207,19 @@
               if (asyncSpawn) task.spawn(services.refreshIssues)
               else services.refreshIssues()
             }
-          } else if (store.state.status === "idle") {
-            if (asyncSpawn) task.spawn(services.refresh)
-            else services.refresh()
+            if (store.activeDir && store.repoInfo.status === "idle") {
+              if (asyncSpawn) task.spawn(() => services.refreshRepoInfo(store.activeDir))
+              else services.refreshRepoInfo(store.activeDir)
+            }
+          } else {
+            if (store.state.status === "idle") {
+              if (asyncSpawn) task.spawn(services.refresh)
+              else services.refresh()
+            }
+            if (store.activeDir && store.repoInfo.status === "idle") {
+              if (asyncSpawn) task.spawn(() => services.refreshRepoInfo(store.activeDir))
+              else services.refreshRepoInfo(store.activeDir)
+            }
           }
         }
 

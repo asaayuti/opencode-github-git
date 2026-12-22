@@ -79,6 +79,19 @@ function createEmptyStatusState(directory) {
   }
 }
 
+function createEmptyRepoInfo(directory) {
+  return {
+    status: "idle",
+    directory: directory || "",
+    githubRepoUrl: null,
+  }
+}
+
+function formatGithubRepoSlug(url) {
+  if (!url || !GITHUB_REPO_URL.test(url)) return ""
+  return url.slice("https://github.com/".length)
+}
+
 function getStatusCodeMeta(code, group) {
   if (group === "conflicts") return STATUS_CODE_META.U
   if (group === "untracked") return STATUS_CODE_META["??"]
@@ -103,6 +116,8 @@ module.exports = {
   shortDirName,
   createEmptyGitState,
   createEmptyStatusState,
+  createEmptyRepoInfo,
+  formatGithubRepoSlug,
   getStatusCodeMeta,
   findStatusEntryByKey,
 }

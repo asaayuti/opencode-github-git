@@ -24,10 +24,12 @@ function createDataServices({ Process, store, changed, resolveDirectory }) {
   let statusReqId = 0
   let diffReqId = 0
   let gitReqId = 0
+  let repoReqId = 0
   let prInFlight = false
   let issuesInFlight = false
   let statusInFlight = false
   let gitInFlight = false
+  let repoInFlight = false
 
   function runGit(dir, args, timeout = 15) {
     return Process.RunAsync({
@@ -43,8 +45,78 @@ function createDataServices({ Process, store, changed, resolveDirectory }) {
     gitReqId += 1
     statusReqId += 1
     diffReqId += 1
+    repoReqId += 1
     statusInFlight = false
     gitInFlight = false
+    repoInFlight = false
+  }
+
+  function syncRepoInfo(dir, githubRepoUrl) {
+    if (dir !== store.activeDir) return
+    repoReqId += 1
+    repoInFlight = false
+    store.repoInfo = {
+      status: "ready",
+      directory: dir,
+      githubRepoUrl: githubRepoUrl || null,
+    }
+  }
+
+  async function resolveRemoteGithubUrl(repoRoot, preferredUpstream) {
+    const remotesRes = await runGit(repoRoot, ["remote"])
+    const remotes = remotesRes.ok
+      ? remotesRes.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+      : []
+    let remoteName = ""
+    if (preferredUpstream) {
+      const slash = preferredUpstream.indexOf("/")
+      remoteName = slash > 0 ? preferredUpstream.slice(0, slash) : ""
+    }
+    if (!remoteName && remotes.length > 0) {
+      remoteName = remotes.includes("origin") ? "origin" : remotes[0]
+    }
+    const remoteUrlRes = remoteName
+      ? await runGit(repoRoot, ["remote", "get-url", remoteName])
+      : { ok: false, stdout: "" }
+    return remoteUrlRes.ok ? parseGithubRepoUrl(remoteUrlRes.stdout) : null
+  }
+
+  async function loadRepoInfo(dir) {
+    const topResult = await runGit(dir, ["rev-parse", "--show-toplevel"])
+    if (!topResult.ok) return { status: "ready", directory: dir, githubRepoUrl: null }
+    const repoRoot = topResult.stdout.trim() || dir
+    const upstreamRes = await runGit(repoRoot, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+    const upstream = upstreamRes.ok ? upstreamRes.stdout.trim() : ""
+    const githubRepoUrl = await resolveRemoteGithubUrl(repoRoot, upstream)
+    return { status: "ready", directory: dir, githubRepoUrl }
+  }
+
+  function refreshRepoInfo(targetDir) {
+    const dir = resolveDirectory(targetDir)
+    if (!dir) {
+      repoReqId += 1
+      repoInFlight = false
+      store.repoInfo = { status: "ready", directory: "", githubRepoUrl: null }
+      return
+    }
+    if (repoInFlight && store.repoInfo?.directory === dir) return
+    if (store.repoInfo?.directory === dir && store.repoInfo?.status === "ready") return
+    const reqId = ++repoReqId
+    repoInFlight = true
+    store.repoInfo = { status: "loading", directory: dir, githubRepoUrl: null }
+    task.spawn(async () => {
+      try {
+        const next = await loadRepoInfo(dir)
+        if (reqId !== repoReqId) return
+        store.repoInfo = next
+        repoInFlight = false
+      } catch {
+        if (reqId !== repoReqId) return
+        store.repoInfo = { status: "ready", directory: dir, githubRepoUrl: null }
+        repoInFlight = false
+      }
+      changed.Fire()
+    })
   }
 
   function refresh(options) {
@@ -305,6 +377,7 @@ function createDataServices({ Process, store, changed, resolveDirectory }) {
         if (reqId !== statusReqId) return
         store.statusState = next
         statusInFlight = false
+        syncRepoInfo(dir, next.githubRepoUrl)
         if (store.expandedDiffKey) {
           const existing = findStatusEntryByKey(next, store.expandedDiffKey)
           if (existing) {
@@ -476,6 +549,7 @@ function createDataServices({ Process, store, changed, resolveDirectory }) {
         if (reqId !== gitReqId) return
         store.gitState = { ...next, fetching: false }
         gitInFlight = false
+        syncRepoInfo(dir, next.githubRepoUrl)
       } catch (error) {
         if (reqId !== gitReqId) return
         gitInFlight = false
@@ -516,6 +590,7 @@ function createDataServices({ Process, store, changed, resolveDirectory }) {
         if (reqId !== gitReqId) return
         gitInFlight = false
         store.gitState = { ...next, fetching: false, fetchError: null }
+        syncRepoInfo(store.gitState.directory || dir, next.githubRepoUrl)
       } catch (error) {
         if (reqId !== gitReqId) return
         gitInFlight = false
@@ -543,6 +618,7 @@ function createDataServices({ Process, store, changed, resolveDirectory }) {
     refreshIssues,
     refreshStatus,
     refreshGit,
+    refreshRepoInfo,
     refreshActiveSection,
     loadDiff,
     toggleDiff,

@@ -1,7 +1,7 @@
 const plugin = require("@opencode/plugin")
 const ui = require("@opencode/ui")
 const { PAGE_SIZE } = require("./constants")
-const { createEmptyGitState, createEmptyStatusState } = require("./utils")
+const { createEmptyGitState, createEmptyStatusState, createEmptyRepoInfo } = require("./utils")
 const { createDataServices } = require("./services")
 const { createGitWatcher } = require("./watchers")
 const { createRenderer } = require("./render")
@@ -28,6 +28,7 @@ module.exports = plugin.defineWindow((ctx) => {
     issueState: { status: "idle" },
     statusState: createEmptyStatusState(""),
     gitState: createEmptyGitState(""),
+    repoInfo: createEmptyRepoInfo(""),
     expandedDiffKey: null,
     diffState: { key: null, status: "idle" },
     activeSection: "prs",
@@ -90,6 +91,7 @@ module.exports = plugin.defineWindow((ctx) => {
     watcher.setup(nextDir)
     store.gitState = createEmptyGitState(nextDir)
     store.statusState = createEmptyStatusState(nextDir)
+    store.repoInfo = createEmptyRepoInfo(nextDir)
     store.expandedDiffKey = null
     store.diffState = { key: null, status: "idle" }
     if (store.activeSection === "git") {
@@ -129,9 +131,19 @@ module.exports = plugin.defineWindow((ctx) => {
         if (asyncSpawn) task.spawn(services.refreshIssues)
         else services.refreshIssues()
       }
-    } else if (store.state.status === "idle") {
-      if (asyncSpawn) task.spawn(services.refresh)
-      else services.refresh()
+      if (store.activeDir && store.repoInfo.status === "idle") {
+        if (asyncSpawn) task.spawn(() => services.refreshRepoInfo(store.activeDir))
+        else services.refreshRepoInfo(store.activeDir)
+      }
+    } else {
+      if (store.state.status === "idle") {
+        if (asyncSpawn) task.spawn(services.refresh)
+        else services.refresh()
+      }
+      if (store.activeDir && store.repoInfo.status === "idle") {
+        if (asyncSpawn) task.spawn(() => services.refreshRepoInfo(store.activeDir))
+        else services.refreshRepoInfo(store.activeDir)
+      }
     }
   }
 
