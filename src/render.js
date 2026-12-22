@@ -1,4 +1,5 @@
 const {
+  PLUGIN_VERSION,
   PAGE_SIZE,
   ACTIONS_LIMIT,
   GIT_LOG_LIMIT,
@@ -956,10 +957,10 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
             ),
           ]
         : []),
-      ...(footerGithubRepoUrl
+      ...(footerGithubRepoUrl || PLUGIN_VERSION
         ? [
             ui.row({
-              key: "footer-repo-link",
+              key: "panel-footer",
               w: "full",
               gap: 6,
               px: 10,
@@ -968,21 +969,37 @@ function createRenderer({ ui, System, search, changed, store, services, resolveD
               border: "border-weak",
               borderSides: [1, 0, 0, 0],
             }, [
-              ui.icon("github", { size: 13, color: "text-weak" }),
-              ui.button({
-                key: "footer-repo-button",
-                text: footerRepoSlug,
-                label: `View repository on GitHub: ${footerRepoSlug}`,
-                help: footerGithubRepoUrl,
-                size: "small",
-                variant: "ghost-muted",
-                minW: 0,
-                onPress: view.Handler(() => {
-                  if (GITHUB_REPO_URL.test(footerGithubRepoUrl)) {
-                    System.OpenExternal(footerGithubRepoUrl)
-                  }
-                }),
-              }),
+              ...(footerGithubRepoUrl
+                ? [
+                    ui.icon("github", { size: 13, color: "text-weak" }),
+                    ui.button({
+                      key: "footer-repo-button",
+                      text: footerRepoSlug,
+                      label: `View repository on GitHub: ${footerRepoSlug}`,
+                      help: footerGithubRepoUrl,
+                      size: "small",
+                      variant: "ghost-muted",
+                      minW: 0,
+                      onPress: view.Handler(() => {
+                        if (GITHUB_REPO_URL.test(footerGithubRepoUrl)) {
+                          System.OpenExternal(footerGithubRepoUrl)
+                        }
+                      }),
+                    }),
+                  ]
+                : []),
+              ui.spacer({ grow: 1 }),
+              ...(PLUGIN_VERSION
+                ? [
+                    ui.text(`v${PLUGIN_VERSION}`, {
+                      key: "footer-plugin-version",
+                      size: 11,
+                      mono: true,
+                      color: "text-weak",
+                      noWrap: true,
+                    }),
+                  ]
+                : []),
             ]),
           ]
         : []),

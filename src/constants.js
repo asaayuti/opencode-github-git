@@ -2,6 +2,9 @@ const PAGE_SIZE = 30
 const SEARCH_LIMIT = 1000
 const ACTIONS_LIMIT = 50
 const GIT_LOG_LIMIT = 200
+const PLUGIN_VERSION = typeof __OPENCODE_PLUGIN_VERSION__ === "string"
+  ? __OPENCODE_PLUGIN_VERSION__
+  : ""
 const MAX_DIFF_LINES = 200
 const MAX_DIFF_LINE_LENGTH = 400
 const MAX_ISSUE_LABELS = 5
@@ -121,6 +124,7 @@ const GITHUB_COMMIT_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/commit\/[0-
 const GITHUB_LABEL_COLOR = /^[0-9a-f]{6}$/i
 
 module.exports = {
+  PLUGIN_VERSION,
   PAGE_SIZE,
   SEARCH_LIMIT,
   ACTIONS_LIMIT,
