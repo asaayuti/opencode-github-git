@@ -383,6 +383,7 @@ function createRenderer({ ui, System, search, commitEditor, changed, store, serv
     if (statusState.status !== "ready") return []
     const busy = Boolean(store.gitAction?.busy)
     const isGeneratingAi = busy && store.gitAction?.kind === "ai"
+    const isPushing = busy && store.gitAction?.kind === "push"
     const stagedCount = statusState.groups?.staged?.length || 0
     const unstagedCount = statusState.groups?.unstaged?.length || 0
     const untrackedCount = statusState.groups?.untracked?.length || 0
@@ -391,6 +392,31 @@ function createRenderer({ ui, System, search, commitEditor, changed, store, serv
     const commitText = commitEditor?.Text?.() || ""
     const canCommit = !busy && stagedCount > 0 && conflictsCount === 0 && commitText.trim() !== ""
     const canGenerateAi = !busy && totalChanges > 0
+    const aheadCount = statusState.aheadBehind?.ahead || 0
+    const hasUpstream = Boolean(statusState.upstream)
+    const upToDate = hasUpstream && Boolean(statusState.aheadBehind) && aheadCount === 0
+    const canPush = !busy &&
+      !statusState.initial &&
+      !statusState.detached &&
+      Boolean(statusState.branch) &&
+      Boolean(statusState.remoteName) &&
+      !upToDate
+    const pushLabel = isPushing
+      ? "Pushing…"
+      : aheadCount > 0
+        ? `Push ↑${aheadCount}`
+        : "Push"
+    const pushHelp = statusState.initial
+      ? "No commits to push yet"
+      : statusState.detached || !statusState.branch
+        ? "Cannot push from a detached HEAD"
+        : !statusState.remoteName
+          ? "No Git remote configured"
+          : upToDate
+            ? "Already up to date with upstream"
+            : hasUpstream
+              ? `Push to ${statusState.upstream}`
+              : `Push and set upstream to ${statusState.remoteName}/${statusState.branch}`
     const aiHelp = totalChanges === 0
       ? "No changes to summarize"
       : stagedCount > 0
@@ -443,7 +469,7 @@ function createRenderer({ ui, System, search, commitEditor, changed, store, serv
           ui.spacer({ grow: 1 }),
           ui.button({
             key: "commit-submit",
-            text: busy && !isGeneratingAi ? "Working…" : "Commit",
+            text: busy && !isGeneratingAi && !isPushing ? "Working…" : "Commit",
             icon: "check",
             size: "small",
             variant: "neutral",
@@ -452,6 +478,17 @@ function createRenderer({ ui, System, search, commitEditor, changed, store, serv
             onPress: view.Handler(() => {
               services.commitChanges()
             }),
+          }),
+          ui.button({
+            key: "git-push",
+            text: pushLabel,
+            icon: "arrow-up",
+            size: "small",
+            variant: "ghost",
+            loading: isPushing,
+            disabled: !canPush,
+            help: pushHelp,
+            onPress: view.Handler(services.pushChanges),
           }),
         ]),
         ...(store.gitAction?.error

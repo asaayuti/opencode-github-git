@@ -24,7 +24,7 @@ Panel **GitHub & Git** memiliki lima section pada switcher atas dengan urutan **
 - **Status**
   - Membaca status repo dengan `git --no-optional-locks status --porcelain=v2 -z --branch`.
   - Mengelompokkan perubahan ke **`Conflicts`**, **`Staged`**, **`Changes`**, dan **`Untracked`**, dengan sub-tab filter (`All`, `Staged`, `Changes`, `Untracked`, dan `Conflicts`).
-  - Mendukung **Stage / Unstage** per file (plus **`Stage all`** / **`Unstage all`**), form **Commit** (input pesan + tombol **`Commit`**, tanpa push), serta **`Commit with AI`** (menjalankan `opencode run --archived` memakai model composer aktif untuk membuat draf pesan commit satu baris dari perubahan staged—atau semua perubahan bila belum ada yang di-stage—untuk Anda tinjau sebelum commit).
+  - Mendukung **Stage / Unstage** per file (plus **`Stage all`** / **`Unstage all`**), form **Commit** (input pesan + tombol **`Commit`**), tombol **`Push`** (menampilkan jumlah `↑N` dan otomatis menjalankan `git push -u <remote> <branch>` bila upstream belum diatur), serta **`Commit with AI`** (menjalankan `opencode run --archived` memakai model composer aktif untuk membuat draf pesan commit satu baris dari perubahan staged—atau semua perubahan bila belum ada yang di-stage—untuk Anda tinjau sebelum commit).
   - Klik baris file untuk membuka/menutup **pratinjau diff inline** (maksimal 200 baris, 400 karakter per baris; mendukung *rename*, *untracked*, konflik, deteksi file biner, dan catatan untuk direktori *untracked*).
 - **Issues**
   - Memuat issues buatan `@me` lewat `gh search issues --author @me --archived=false` (hingga 1.000 hasil).
@@ -151,7 +151,7 @@ File `init.js` hasil build ikut disertakan di repository, jadi Anda tidak perlu 
 
 ## Batasan
 
-- Fitur **Status** tidak mendukung *discard* maupun *push*.
+- Fitur **Status** tidak mendukung *discard*.
 - Fitur **Actions** bersifat *read-only* (tidak mendukung *rerun*, *cancel*, atau log detail inline) dan dibatasi hingga 50 workflow run terbaru.
 - Jika workspace yang dibuka adalah subdirektori di dalam repo atau *worktree* yang folder `.git`-nya berada di luar root workspace, watcher `.git` mungkin dilewati dengan aman dan tombol **`Refresh`** manual tetap berfungsi.
 - Hasil **PR** dan **Issues** dibatasi hingga 1.000 item terbaru dari pencarian GitHub CLI, sedangkan **Git Log** dibatasi hingga 200 commit terbaru.

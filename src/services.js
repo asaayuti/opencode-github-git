@@ -983,6 +983,76 @@ function createDataServices({ Process, Workspace, Composer, store, changed, reso
     })
   }
 
+  function pushChanges() {
+    if (store.gitAction?.busy) return
+    const statusState = store.statusState
+    const dir = statusState.repoRoot || store.activeDir
+    if (!dir || statusState.status !== "ready") return
+    if (statusState.initial) {
+      store.gitAction = { busy: false, kind: null, error: "No commits to push yet.", message: null }
+      changed.Fire()
+      return
+    }
+    if (statusState.detached || !statusState.branch) {
+      store.gitAction = { busy: false, kind: null, error: "Cannot push from a detached HEAD.", message: null }
+      changed.Fire()
+      return
+    }
+    if (!statusState.remoteName) {
+      store.gitAction = { busy: false, kind: null, error: "No Git remote configured.", message: null }
+      changed.Fire()
+      return
+    }
+    const settingUpstream = !statusState.upstream
+    const remoteName = statusState.remoteName
+    const branch = statusState.branch
+    const args = settingUpstream
+      ? ["push", "-u", remoteName, branch]
+      : ["push"]
+    const targetLabel = settingUpstream ? `${remoteName}/${branch}` : statusState.upstream
+    const actionDir = store.activeDir
+    store.gitAction = {
+      busy: true,
+      kind: "push",
+      error: null,
+      message: `Pushing to ${targetLabel}…`,
+    }
+    changed.Fire()
+    task.spawn(async () => {
+      try {
+        const res = await runGit(dir, args, 60)
+        if (store.activeDir !== actionDir) return
+        if (!res.ok) {
+          const detail = String(res.stderr || res.stdout || res.error || "git push failed.").trim().slice(0, 500)
+          store.gitAction = { busy: false, kind: null, error: detail, message: null }
+          changed.Fire()
+          return
+        }
+        store.gitAction = {
+          busy: false,
+          kind: null,
+          error: null,
+          message: settingUpstream
+            ? `Pushed and set upstream to ${targetLabel}.`
+            : `Pushed to ${targetLabel}.`,
+        }
+        refreshStatus(actionDir, { silent: true })
+        if (store.gitState.status !== "idle") {
+          refreshGit(actionDir, { silent: true })
+        }
+      } catch (error) {
+        if (store.activeDir !== actionDir) return
+        store.gitAction = {
+          busy: false,
+          kind: null,
+          error: String(error.message || error).slice(0, 500),
+          message: null,
+        }
+      }
+      changed.Fire()
+    })
+  }
+
   function refreshActiveSection(options) {
     if (!options?.silent && store.activeDir) {
       refreshRepoInfo(store.activeDir, { force: true })
@@ -1012,6 +1082,7 @@ function createDataServices({ Process, Workspace, Composer, store, changed, reso
     stageAll,
     unstageAll,
     commitChanges,
+    pushChanges,
     generateCommitMessageWithAi,
   }
 }
