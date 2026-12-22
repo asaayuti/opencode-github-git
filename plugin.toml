@@ -1,7 +1,7 @@
-id = "my-closed-prs"
+id = "opencode-authored-prs"
 name = "Authored Pull Requests"
 version = "1.0.0"
 contract = "1.21"
 entry = "init.js"
-description = "List your open, merged, and closed GitHub pull requests across repositories."
+description = "List your open, merged, and closed GitHub pull requests and inspect local/remote git logs."
 capabilities = ["process"]
