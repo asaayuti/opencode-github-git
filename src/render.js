@@ -1196,10 +1196,18 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
             label: `${entry.ref}: ${entry.subject}`,
             help: isExpanded ? "Click to hide stash diff" : "Click to preview stash diff",
             minW: 0,
-            grow: 1,
+            shrink: true,
             variant: "ghost",
             onPress: view.Handler(() => services.toggleStashDiff(entry)),
           }),
+        ]),
+        ui.row({ pl: 19, gap: 6, align: "center", wrap: true }, [
+          ui.text(metaParts.join(" · "), {
+            size: 12,
+            mono: true,
+            color: "text-weak",
+          }),
+          ui.spacer({ grow: 1 }),
           ui.button({
             key: `stash-apply-${entry.ref}`,
             text: "Apply",
@@ -1229,13 +1237,6 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
             onPress: view.Handler(() => services.dropStash(entry)),
           }),
         ]),
-        ui.text(metaParts.join(" · "), {
-          pl: 19,
-          size: 12,
-          mono: true,
-          color: "text-weak",
-          wrap: true,
-        }),
         ...(isExpanded ? [renderStashDiffPreview(entry)] : []),
       ])
     })
