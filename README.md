@@ -21,9 +21,10 @@ The **GitHub & Git** panel provides five sections in the top switcher in the ord
   - Summary bar showing repository name, active branch, remote ref, and sync status (`ahead`/`behind`).
   - Manual **`Fetch`** button to run `git fetch` (no auto-fetch).
   - Commit and repository links to GitHub when the remote points to `github.com`.
-- **Status** *(read-only)*
+- **Status**
   - Reads repository status with `git --no-optional-locks status --porcelain=v2 -z --branch`.
   - Groups changes into **`Conflicts`**, **`Staged`**, **`Changes`**, and **`Untracked`**, with scope sub-tabs (`All`, `Staged`, `Changes`, `Untracked`, and `Conflicts`).
+  - Supports **Stage / Unstage** per file (plus **`Stage all`** / **`Unstage all`**) and a **Commit** box (message input + **`Commit`** button, without pushing).
   - Click any file row to toggle an **inline diff preview** (up to 200 lines, 400 characters per line; supports renames, untracked files, conflicts, binary detection, and notices for untracked directories).
 - **Issues**
   - Lists issues authored by `@me` via `gh search issues --author @me --archived=false` (up to 1,000 results).
@@ -150,7 +151,7 @@ The pre-built `init.js` is committed to the repository, so you do not need to re
 
 ## Limitations
 
-- **Status** is *read-only* (no staging, unstaging, discarding, committing, or pushing).
+- **Status** does not include discard or push actions.
 - **Actions** is *read-only* (no rerun, cancel, or inline log view) and is limited to the 50 most recent workflow runs.
 - If the active workspace is a subdirectory inside a repository or a *worktree* whose `.git` directory sits outside the workspace root, `.git` watchers may be safely skipped and the manual **`Refresh`** button continues to work.
 - **PR** and **Issues** are capped at the 1,000 most recent results from GitHub CLI search, and **Git Log** is capped at the 200 most recent commits.

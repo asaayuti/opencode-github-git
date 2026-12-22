@@ -23,7 +23,7 @@ const {
   parseProjectVersion,
 } = require("./parsers")
 
-function createDataServices({ Process, Workspace, store, changed, resolveDirectory }) {
+function createDataServices({ Process, Workspace, store, changed, resolveDirectory, commitEditor }) {
   let prReqId = 0
   let issuesReqId = 0
   let statusReqId = 0
@@ -773,6 +773,100 @@ function createDataServices({ Process, Workspace, store, changed, resolveDirecto
     })
   }
 
+  function runGitAction(args, options) {
+    const dir = store.statusState.repoRoot || store.activeDir
+    if (!dir || store.gitAction?.busy) return
+    const actionDir = store.activeDir
+    store.gitAction = { busy: true, error: null, message: null }
+    changed.Fire()
+    task.spawn(async () => {
+      try {
+        const res = await runGit(dir, args, options?.timeout || 30)
+        if (store.activeDir !== actionDir) return
+        if (!res.ok) {
+          const detail = String(res.stderr || res.stdout || res.error || "Git command failed.").trim().slice(0, 500)
+          store.gitAction = { busy: false, error: detail, message: null }
+          changed.Fire()
+          return
+        }
+        let message = null
+        if (options?.onSuccess) {
+          message = options.onSuccess(res) || null
+        }
+        store.gitAction = { busy: false, error: null, message }
+        refreshStatus(actionDir, { silent: true })
+        if (options?.refreshGitLog && store.gitState.status !== "idle") {
+          refreshGit(actionDir, { silent: true })
+        }
+      } catch (error) {
+        if (store.activeDir !== actionDir) return
+        store.gitAction = {
+          busy: false,
+          error: String(error.message || error).slice(0, 500),
+          message: null,
+        }
+      }
+      changed.Fire()
+    })
+  }
+
+  function stageEntry(entry) {
+    if (!entry || entry.group === "staged") return
+    runGitAction(["add", "-A", "--", entry.path])
+  }
+
+  function unstageEntry(entry) {
+    if (!entry || entry.group !== "staged") return
+    const paths = entry.origPath ? [entry.origPath, entry.path] : [entry.path]
+    if (store.statusState.initial) {
+      runGitAction(["rm", "--cached", "-r", "--", ...paths])
+    } else {
+      runGitAction(["reset", "-q", "HEAD", "--", ...paths])
+    }
+  }
+
+  function stageAll() {
+    runGitAction(["add", "-A"])
+  }
+
+  function unstageAll() {
+    if (store.statusState.initial) {
+      runGitAction(["rm", "--cached", "-r", "--", "."])
+    } else {
+      runGitAction(["reset", "-q", "HEAD"])
+    }
+  }
+
+  function commitChanges(rawMessage) {
+    if (store.gitAction?.busy) return
+    const message = String(rawMessage !== undefined ? rawMessage : (commitEditor?.Text?.() || "")).trim()
+    if (!message) {
+      store.gitAction = { busy: false, error: "Commit message is required.", message: null }
+      changed.Fire()
+      return
+    }
+    const stagedCount = store.statusState.groups?.staged?.length || 0
+    const conflictsCount = store.statusState.groups?.conflicts?.length || 0
+    if (conflictsCount > 0) {
+      store.gitAction = { busy: false, error: "Resolve conflicts before committing.", message: null }
+      changed.Fire()
+      return
+    }
+    if (stagedCount === 0) {
+      store.gitAction = { busy: false, error: "No staged changes to commit.", message: null }
+      changed.Fire()
+      return
+    }
+    runGitAction(["commit", "-m", message], {
+      refreshGitLog: true,
+      onSuccess: (res) => {
+        commitEditor?.SetText?.("")
+        const summary = String(res.stdout || "").trim().split(/\r?\n/)[0]
+        return summary ? `Committed: ${summary}` : "Committed successfully."
+      },
+    })
+  }
+
   function refreshActiveSection(options) {
     if (!options?.silent && store.activeDir) {
       refreshRepoInfo(store.activeDir, { force: true })
@@ -797,6 +891,11 @@ function createDataServices({ Process, Workspace, store, changed, resolveDirecto
     loadDiff,
     toggleDiff,
     fetchRemote,
+    stageEntry,
+    unstageEntry,
+    stageAll,
+    unstageAll,
+    commitChanges,
   }
 }
 

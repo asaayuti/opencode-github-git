@@ -21,9 +21,10 @@ Panel **GitHub & Git** memiliki lima section pada switcher atas dengan urutan **
   - Baris ringkasan menampilkan nama repo, branch aktif, ref remote, serta status sinkronisasi (`ahead`/`behind`).
   - Tombol **`Fetch`** untuk menjalankan `git fetch` secara manual (tidak ada auto-fetch).
   - Tautan commit/repo ke GitHub bila URL remote mengarah ke `github.com`.
-- **Status** *(read-only)*
+- **Status**
   - Membaca status repo dengan `git --no-optional-locks status --porcelain=v2 -z --branch`.
   - Mengelompokkan perubahan ke **`Conflicts`**, **`Staged`**, **`Changes`**, dan **`Untracked`**, dengan sub-tab filter (`All`, `Staged`, `Changes`, `Untracked`, dan `Conflicts`).
+  - Mendukung **Stage / Unstage** per file (plus **`Stage all`** / **`Unstage all`**) serta form **Commit** (input pesan + tombol **`Commit`**, tanpa push).
   - Klik baris file untuk membuka/menutup **pratinjau diff inline** (maksimal 200 baris, 400 karakter per baris; mendukung *rename*, *untracked*, konflik, deteksi file biner, dan catatan untuk direktori *untracked*).
 - **Issues**
   - Memuat issues buatan `@me` lewat `gh search issues --author @me --archived=false` (hingga 1.000 hasil).
@@ -150,7 +151,7 @@ File `init.js` hasil build ikut disertakan di repository, jadi Anda tidak perlu 
 
 ## Batasan
 
-- Fitur **Status** bersifat *read-only* (tidak mendukung *stage*, *unstage*, *discard*, *commit*, atau *push*).
+- Fitur **Status** tidak mendukung *discard* maupun *push*.
 - Fitur **Actions** bersifat *read-only* (tidak mendukung *rerun*, *cancel*, atau log detail inline) dan dibatasi hingga 50 workflow run terbaru.
 - Jika workspace yang dibuka adalah subdirektori di dalam repo atau *worktree* yang folder `.git`-nya berada di luar root workspace, watcher `.git` mungkin dilewati dengan aman dan tombol **`Refresh`** manual tetap berfungsi.
 - Hasil **PR** dan **Issues** dibatasi hingga 1.000 item terbaru dari pencarian GitHub CLI, sedangkan **Git Log** dibatasi hingga 200 commit terbaru.

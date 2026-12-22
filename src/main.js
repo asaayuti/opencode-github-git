@@ -28,6 +28,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
   const changed = ctx.CreateSignal()
   const search = ctx.CreateEditor("")
+  const commitEditor = ctx.CreateEditor("")
   const store = {
     state: { status: "idle" },
     issueState: { status: "idle" },
@@ -35,6 +36,7 @@ module.exports = plugin.defineWindow((ctx) => {
     gitState: createEmptyGitState(""),
     actionsState: createEmptyActionsState(""),
     repoInfo: createEmptyRepoInfo(""),
+    gitAction: { busy: false, error: null, message: null },
     expandedDiffKey: null,
     diffState: { key: null, status: "idle" },
     activeSection: "git",
@@ -72,6 +74,7 @@ module.exports = plugin.defineWindow((ctx) => {
     store,
     changed,
     resolveDirectory,
+    commitEditor,
   })
   const watcher = createGitWatcher({
     Workspace,
@@ -84,6 +87,7 @@ module.exports = plugin.defineWindow((ctx) => {
     System,
     Layout,
     search,
+    commitEditor,
     changed,
     store,
     services,
@@ -102,6 +106,7 @@ module.exports = plugin.defineWindow((ctx) => {
     store.statusState = createEmptyStatusState(nextDir)
     store.actionsState = createEmptyActionsState(nextDir)
     store.repoInfo = createEmptyRepoInfo(nextDir)
+    store.gitAction = { busy: false, error: null, message: null }
     store.expandedDiffKey = null
     store.diffState = { key: null, status: "idle" }
     if (store.activeSection === "git") {
@@ -118,6 +123,15 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   search.Changed.Connect(resetVisible)
+  const commitChangedConn = commitEditor.Changed.Connect(() => {
+    if (store.gitAction.error) {
+      store.gitAction = { ...store.gitAction, error: null }
+    }
+    if (store.gitAction.message && commitEditor.Text().trim()) {
+      store.gitAction = { ...store.gitAction, message: null }
+    }
+    changed.Fire()
+  })
 
   const routedConn = Sessions?.RoutedChanged?.Connect?.((session) => {
     const didChange = syncDirectory(session?.directory)
@@ -126,6 +140,7 @@ module.exports = plugin.defineWindow((ctx) => {
   ctx.Disposing?.Connect?.(() => {
     watcher.dispose()
     routedConn?.Disconnect?.()
+    commitChangedConn?.Disconnect?.()
   })
 
   function ensureActiveSectionLoaded(asyncSpawn) {

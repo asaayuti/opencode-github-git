@@ -41,7 +41,7 @@ const {
 } = require("./utils")
 const { classifyDiffLine } = require("./parsers")
 
-function createRenderer({ ui, System, Layout, search, changed, store, services, resolveDirectory, resetVisible }) {
+function createRenderer({ ui, System, Layout, search, commitEditor, changed, store, services, resolveDirectory, resetVisible }) {
   function renderRows(view, rows) {
     if (rows.length === 0) {
       return [ui.text(`No matching ${store.selectedTab} pull requests.`, { px: 10, py: 10 })]
@@ -332,6 +332,8 @@ function createRenderer({ ui, System, Layout, search, changed, store, services, 
     const meta = getStatusCodeMeta(entry.code, entry.group)
     const isExpanded = store.expandedDiffKey === entry.key
     const displayPath = entry.origPath ? `${entry.origPath} → ${entry.path}` : entry.path
+    const isStaged = entry.group === "staged"
+    const busy = Boolean(store.gitAction?.busy)
     return ui.frame({
       key: entry.key,
       gap: 2,
@@ -357,9 +359,87 @@ function createRenderer({ ui, System, Layout, search, changed, store, services, 
           variant: "ghost",
           onPress: view.Handler(() => services.toggleDiff(entry)),
         }),
+        ui.spacer({ grow: 1 }),
+        ui.iconButton({
+          key: isStaged ? `unstage-${entry.key}` : `stage-${entry.key}`,
+          icon: isStaged ? "minus" : "plus",
+          label: isStaged ? `Unstage ${displayPath}` : `Stage ${displayPath}`,
+          help: isStaged ? "Unstage file" : "Stage file",
+          size: "small",
+          variant: "ghost",
+          disabled: busy,
+          onPress: view.Handler(() => {
+            if (isStaged) services.unstageEntry(entry)
+            else services.stageEntry(entry)
+          }),
+        }),
       ]),
       ...(isExpanded ? [renderDiffPreview(entry)] : []),
     ])
+  }
+
+  function renderCommitBox(view) {
+    const statusState = store.statusState
+    if (statusState.status !== "ready") return []
+    const busy = Boolean(store.gitAction?.busy)
+    const stagedCount = statusState.groups?.staged?.length || 0
+    const conflictsCount = statusState.groups?.conflicts?.length || 0
+    const commitText = commitEditor?.Text?.() || ""
+    const canCommit = !busy && stagedCount > 0 && conflictsCount === 0 && commitText.trim() !== ""
+    const commitHelp = conflictsCount > 0
+      ? "Resolve conflicts before committing"
+      : stagedCount === 0
+        ? "Stage at least one file to commit"
+        : commitText.trim() === ""
+          ? "Enter a commit message"
+          : `Commit ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"}`
+    return [
+      ui.col({
+        key: "status-commit-box",
+        w: "full",
+        gap: 4,
+        px: 8,
+        py: 6,
+        fill: "surface-1",
+        border: "border-weak",
+        borderSides: [1, 0, 0, 0],
+      }, [
+        ui.row({ gap: 6, align: "center" }, [
+          ui.field({
+            key: "commit-message",
+            editor: commitEditor,
+            grow: 1,
+            minW: 0,
+            label: "Commit message",
+            placeholder: "Commit message",
+            size: "small",
+            clearable: commitText !== "",
+            disabled: busy,
+            onSubmit: view.Handler((event) => {
+              services.commitChanges(event?.text)
+            }),
+          }),
+          ui.button({
+            key: "commit-submit",
+            text: busy ? "Working…" : "Commit",
+            icon: "check",
+            size: "small",
+            variant: "neutral",
+            disabled: !canCommit,
+            help: commitHelp,
+            onPress: view.Handler(() => {
+              services.commitChanges()
+            }),
+          }),
+        ]),
+        ...(store.gitAction?.error
+          ? [ui.text(store.gitAction.error, { key: "git-action-error", size: 11, color: "#f85149", wrap: true })]
+          : []),
+        ...(store.gitAction?.message
+          ? [ui.text(store.gitAction.message, { key: "git-action-message", size: 11, color: "#3fb950", wrap: true })]
+          : []),
+      ]),
+    ]
   }
 
   function renderStatusRows(view, groupedEntries) {
@@ -746,6 +826,13 @@ function createRenderer({ ui, System, Layout, search, changed, store, services, 
     const hasConflicts = Boolean(statusState.groups?.conflicts?.length) || store.statusScope === "conflicts"
     const visibleStatusScopes = STATUS_SCOPES.filter(({ id }) => id !== "conflicts" || hasConflicts)
 
+    const rawStagedTotal = statusReady ? (statusState.groups?.staged?.length || 0) : 0
+    const rawUnstagedTotal = statusReady
+      ? (statusState.groups?.unstaged?.length || 0) +
+        (statusState.groups?.untracked?.length || 0) +
+        (statusState.groups?.conflicts?.length || 0)
+      : 0
+    const gitActionBusy = Boolean(store.gitAction?.busy)
     const subTabRow = isStatusTab
       ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1", wrap: true }, [
           ...visibleStatusScopes.map(({ id, label }) => {
@@ -761,6 +848,39 @@ function createRenderer({ ui, System, Layout, search, changed, store, services, 
               }),
             })
           }),
+          ...(statusReady && (rawUnstagedTotal > 0 || rawStagedTotal > 0)
+            ? [
+                ui.spacer({ grow: 1 }),
+                ...(rawUnstagedTotal > 0
+                  ? [
+                      ui.button({
+                        key: "status-stage-all",
+                        text: "Stage all",
+                        icon: "plus",
+                        size: "small",
+                        variant: "ghost",
+                        disabled: gitActionBusy,
+                        help: "Stage all changes (git add -A)",
+                        onPress: view.Handler(services.stageAll),
+                      }),
+                    ]
+                  : []),
+                ...(rawStagedTotal > 0
+                  ? [
+                      ui.button({
+                        key: "status-unstage-all",
+                        text: "Unstage all",
+                        icon: "minus",
+                        size: "small",
+                        variant: "ghost",
+                        disabled: gitActionBusy,
+                        help: "Unstage all staged changes",
+                        onPress: view.Handler(services.unstageAll),
+                      }),
+                    ]
+                  : []),
+              ]
+            : []),
         ])
       : isActionsTab
         ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1", wrap: true }, [
@@ -946,6 +1066,7 @@ function createRenderer({ ui, System, Layout, search, changed, store, services, 
       ui.frame({ w: "full", grow: 1, minH: 0, border: "border-weak", borderWidth: 1 }, [
         subTabRow,
         ...(isStatusTab ? renderStatusMeta() : []),
+        ...(isStatusTab ? renderCommitBox(view) : []),
         ...(isGitTab ? renderGitMeta() : []),
         ui.col({
           key: isStatusTab
