@@ -54,6 +54,25 @@ const SORT_OPTIONS = [
   { value: "updatedAt", label: "Updated" },
   { value: "createdAt", label: "Newest" },
 ]
+const AUTO_REFRESH_DEFAULT = "30"
+const AUTO_REFRESH_OPTIONS = [
+  { value: "off", label: "Auto off" },
+  { value: "10", label: "Auto 10s" },
+  { value: "30", label: "Auto 30s" },
+  { value: "60", label: "Auto 1m" },
+  { value: "300", label: "Auto 5m" },
+]
+const AUTO_REFRESH_MS = {
+  "10": 10_000,
+  "30": 30_000,
+  "60": 60_000,
+  "300": 300_000,
+}
+
+function normalizeAutoRefreshInterval(value) {
+  const raw = String(value || "").trim()
+  return AUTO_REFRESH_OPTIONS.some((option) => option.value === raw) ? raw : AUTO_REFRESH_DEFAULT
+}
 const PR_STATUS = {
   open: { label: "Open", color: "#3fb950" },
   merged: { label: "Merged", color: "#a371f7" },
@@ -321,10 +340,28 @@ module.exports = plugin.defineWindow((ctx) => {
   const System = ctx.GetService("System")
   const Sessions = ctx.GetService("Sessions")
   const Composer = ctx.GetService("Composer")
+  let Store = null
+  let App = null
+  try {
+    Store = ctx.GetService("Store")
+  } catch {}
+  try {
+    App = ctx.GetService("App")
+  } catch {}
+  const autoRefreshStore = Store?.Value?.("autoRefreshInterval", AUTO_REFRESH_DEFAULT) || null
   const changed = ctx.CreateSignal()
   const search = ctx.CreateEditor("")
   let state = { status: "idle" }
   let issueState = { status: "idle" }
+  let prReqId = 0
+  let issuesReqId = 0
+  let prInFlight = false
+  let issuesInFlight = false
+  let statusInFlight = false
+  let gitInFlight = false
+  let autoRefreshInterval = normalizeAutoRefreshInterval(autoRefreshStore?.Get?.())
+  let windowVisible = true
+  let refreshTimer = null
   let activeSection = "prs"
   let selectedTab = "open"
   let issueScope = "open"
@@ -340,6 +377,38 @@ module.exports = plugin.defineWindow((ctx) => {
   let diffReqId = 0
   let gitState = createEmptyGitState("")
   let gitReqId = 0
+
+  function isActiveSectionLoaded() {
+    if (activeSection === "status") return statusState.status !== "idle"
+    if (activeSection === "git") return gitState.status !== "idle"
+    if (activeSection === "issues") return issueState.status !== "idle"
+    return state.status !== "idle"
+  }
+
+  function refreshActiveSection(options) {
+    if (activeSection === "status") refreshStatus(activeDir, options)
+    else if (activeSection === "git") refreshGit(activeDir, options)
+    else if (activeSection === "issues") refreshIssues(options)
+    else refresh(options)
+  }
+
+  function stopAutoRefresh() {
+    if (refreshTimer !== null) {
+      clearInterval(refreshTimer)
+      refreshTimer = null
+    }
+  }
+
+  function scheduleAutoRefresh() {
+    stopAutoRefresh()
+    if (!windowVisible) return
+    const ms = AUTO_REFRESH_MS[autoRefreshInterval]
+    if (!ms) return
+    refreshTimer = setInterval(() => {
+      if (!windowVisible || !isActiveSectionLoaded()) return
+      refreshActiveSection({ silent: true })
+    }, ms)
+  }
 
   function resetVisible() {
     visible = PAGE_SIZE
@@ -366,6 +435,8 @@ module.exports = plugin.defineWindow((ctx) => {
     gitReqId += 1
     statusReqId += 1
     diffReqId += 1
+    statusInFlight = false
+    gitInFlight = false
     gitState = createEmptyGitState(nextDir)
     statusState = createEmptyStatusState(nextDir)
     expandedDiffKey = null
@@ -386,8 +457,32 @@ module.exports = plugin.defineWindow((ctx) => {
     const didChange = syncDirectory(session?.directory)
     if (didChange) changed.Fire()
   })
+  const autoRefreshConn = autoRefreshStore?.Changed?.Connect?.((nextValue) => {
+    const normalized = normalizeAutoRefreshInterval(nextValue)
+    if (normalized === autoRefreshInterval) return
+    autoRefreshInterval = normalized
+    scheduleAutoRefresh()
+    changed.Fire()
+  })
+  const visibilityConn = App?.VisibilityChanged?.Connect?.((isVisible) => {
+    const nextVisible = Boolean(isVisible)
+    if (nextVisible === windowVisible) return
+    windowVisible = nextVisible
+    if (!windowVisible) {
+      stopAutoRefresh()
+      return
+    }
+    scheduleAutoRefresh()
+    if (AUTO_REFRESH_MS[autoRefreshInterval] && isActiveSectionLoaded()) {
+      refreshActiveSection({ silent: true })
+    }
+  })
+  scheduleAutoRefresh()
   ctx.Disposing?.Connect?.(() => {
+    stopAutoRefresh()
     routedConn?.Disconnect?.()
+    autoRefreshConn?.Disconnect?.()
+    visibilityConn?.Disconnect?.()
   })
 
   function runGit(dir, args, timeout = 15) {
@@ -400,10 +495,17 @@ module.exports = plugin.defineWindow((ctx) => {
     })
   }
 
-  function refresh() {
-    if (state.status === "loading") return
-    state = { status: "loading" }
-    changed.Fire()
+  function refresh(options) {
+    const silent = Boolean(options?.silent)
+    if (silent && (prInFlight || state.status === "loading")) return
+    if (!silent && state.status === "loading") return
+    const reqId = ++prReqId
+    prInFlight = true
+    const hadReady = state.status === "ready"
+    if (!silent) {
+      state = { status: "loading" }
+      changed.Fire()
+    }
     task.spawn(async () => {
       try {
         const result = await Process.RunAsync({
@@ -416,6 +518,7 @@ module.exports = plugin.defineWindow((ctx) => {
           env: { GH_HOST: "github.com", GH_PROMPT_DISABLED: "1" },
           timeout: 30,
         })
+        if (reqId !== prReqId) return
         if (!result.ok) {
           throw new Error(String(result.stderr || result.error || "GitHub CLI failed.").trim())
         }
@@ -429,18 +532,30 @@ module.exports = plugin.defineWindow((ctx) => {
           },
           limited: rows.length === SEARCH_LIMIT,
         }
-        visible = PAGE_SIZE
+        if (!silent) visible = PAGE_SIZE
+        prInFlight = false
       } catch (error) {
-        state = { status: "error", message: String(error.message || error).slice(0, 500) }
+        if (reqId !== prReqId) return
+        prInFlight = false
+        if (!(silent && hadReady)) {
+          state = { status: "error", message: String(error.message || error).slice(0, 500) }
+        }
       }
       changed.Fire()
     })
   }
 
-  function refreshIssues() {
-    if (issueState.status === "loading") return
-    issueState = { status: "loading" }
-    changed.Fire()
+  function refreshIssues(options) {
+    const silent = Boolean(options?.silent)
+    if (silent && (issuesInFlight || issueState.status === "loading")) return
+    if (!silent && issueState.status === "loading") return
+    const reqId = ++issuesReqId
+    issuesInFlight = true
+    const hadReady = issueState.status === "ready"
+    if (!silent) {
+      issueState = { status: "loading" }
+      changed.Fire()
+    }
     task.spawn(async () => {
       try {
         const result = await Process.RunAsync({
@@ -453,6 +568,7 @@ module.exports = plugin.defineWindow((ctx) => {
           env: { GH_HOST: "github.com", GH_PROMPT_DISABLED: "1" },
           timeout: 30,
         })
+        if (reqId !== issuesReqId) return
         if (!result.ok) {
           throw new Error(String(result.stderr || result.error || "GitHub CLI failed.").trim())
         }
@@ -466,9 +582,14 @@ module.exports = plugin.defineWindow((ctx) => {
           },
           limited: rows.length === SEARCH_LIMIT,
         }
-        visible = PAGE_SIZE
+        if (!silent) visible = PAGE_SIZE
+        issuesInFlight = false
       } catch (error) {
-        issueState = { status: "error", message: String(error.message || error).slice(0, 500) }
+        if (reqId !== issuesReqId) return
+        issuesInFlight = false
+        if (!(silent && hadReady)) {
+          issueState = { status: "error", message: String(error.message || error).slice(0, 500) }
+        }
       }
       changed.Fire()
     })
@@ -520,7 +641,8 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   }
 
-  function loadDiff(entry, repoRoot) {
+  function loadDiff(entry, repoRoot, options) {
+    const silent = Boolean(options?.silent)
     const dir = repoRoot || statusState.repoRoot || activeDir
     if (!dir || !entry) return
     const reqId = ++diffReqId
@@ -536,8 +658,11 @@ module.exports = plugin.defineWindow((ctx) => {
       changed.Fire()
       return
     }
-    diffState = { key: entry.key, status: "loading" }
-    changed.Fire()
+    const hadReady = diffState.key === entry.key && diffState.status === "ready"
+    if (!silent || !hadReady) {
+      diffState = { key: entry.key, status: "loading" }
+      changed.Fire()
+    }
     task.spawn(async () => {
       try {
         let args
@@ -571,10 +696,12 @@ module.exports = plugin.defineWindow((ctx) => {
         }
       } catch (error) {
         if (reqId !== diffReqId) return
-        diffState = {
-          key: entry.key,
-          status: "error",
-          message: String(error.message || error).slice(0, 500),
+        if (!(silent && hadReady)) {
+          diffState = {
+            key: entry.key,
+            status: "error",
+            message: String(error.message || error).slice(0, 500),
+          }
         }
       }
       changed.Fire()
@@ -594,34 +721,42 @@ module.exports = plugin.defineWindow((ctx) => {
     loadDiff(entry, statusState.repoRoot)
   }
 
-  function refreshStatus(targetDir) {
+  function refreshStatus(targetDir, options) {
+    const silent = Boolean(options?.silent)
     const dir = resolveDirectory(targetDir)
     activeDir = dir
     if (!dir) {
       statusReqId += 1
       diffReqId += 1
+      statusInFlight = false
       statusState = { status: "no-workspace", directory: "" }
       expandedDiffKey = null
       diffState = { key: null, status: "idle" }
       changed.Fire()
       return
     }
+    if (silent && (statusInFlight || statusState.status === "loading")) return
     const reqId = ++statusReqId
-    statusState = {
-      ...(statusState.directory === dir ? statusState : createEmptyStatusState(dir)),
-      status: "loading",
-      directory: dir,
+    statusInFlight = true
+    const hadReady = statusState.directory === dir && statusState.status === "ready"
+    if (!silent || !hadReady) {
+      statusState = {
+        ...(statusState.directory === dir ? statusState : createEmptyStatusState(dir)),
+        status: "loading",
+        directory: dir,
+      }
+      changed.Fire()
     }
-    changed.Fire()
     task.spawn(async () => {
       try {
         const next = await loadStatusData(dir)
         if (reqId !== statusReqId) return
         statusState = next
+        statusInFlight = false
         if (expandedDiffKey) {
           const existing = findStatusEntryByKey(next, expandedDiffKey)
           if (existing) {
-            loadDiff(existing, next.repoRoot)
+            loadDiff(existing, next.repoRoot, { silent })
           } else {
             expandedDiffKey = null
             diffReqId += 1
@@ -630,14 +765,17 @@ module.exports = plugin.defineWindow((ctx) => {
         }
       } catch (error) {
         if (reqId !== statusReqId) return
-        statusState = {
-          status: "error",
-          directory: dir,
-          message: String(error.message || error).slice(0, 500),
+        statusInFlight = false
+        if (!(silent && hadReady)) {
+          statusState = {
+            status: "error",
+            directory: dir,
+            message: String(error.message || error).slice(0, 500),
+          }
+          expandedDiffKey = null
+          diffReqId += 1
+          diffState = { key: null, status: "idle" }
         }
-        expandedDiffKey = null
-        diffReqId += 1
-        diffState = { key: null, status: "idle" }
       }
       changed.Fire()
     })
@@ -754,38 +892,49 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   }
 
-  function refreshGit(targetDir) {
+  function refreshGit(targetDir, options) {
+    const silent = Boolean(options?.silent)
     const dir = resolveDirectory(targetDir)
     activeDir = dir
     if (!dir) {
       gitReqId += 1
+      gitInFlight = false
       gitState = { status: "no-workspace", directory: "", fetching: false, fetchError: null }
       changed.Fire()
       return
     }
+    if (silent && (gitInFlight || gitState.status === "loading" || gitState.fetching)) return
     const reqId = ++gitReqId
+    gitInFlight = true
+    const hadReady = gitState.directory === dir && gitState.status === "ready"
     const preserveFetching = gitState.directory === dir && gitState.fetching
-    gitState = {
-      ...(gitState.directory === dir ? gitState : createEmptyGitState(dir)),
-      status: "loading",
-      directory: dir,
-      fetching: preserveFetching,
-      fetchError: null,
+    if (!silent || !hadReady) {
+      gitState = {
+        ...(gitState.directory === dir ? gitState : createEmptyGitState(dir)),
+        status: "loading",
+        directory: dir,
+        fetching: preserveFetching,
+        fetchError: null,
+      }
+      changed.Fire()
     }
-    changed.Fire()
     task.spawn(async () => {
       try {
         const next = await loadGitData(dir)
         if (reqId !== gitReqId) return
         gitState = { ...next, fetching: false }
+        gitInFlight = false
       } catch (error) {
         if (reqId !== gitReqId) return
-        gitState = {
-          status: "error",
-          directory: dir,
-          message: String(error.message || error).slice(0, 500),
-          fetching: false,
-          fetchError: null,
+        gitInFlight = false
+        if (!(silent && hadReady)) {
+          gitState = {
+            status: "error",
+            directory: dir,
+            message: String(error.message || error).slice(0, 500),
+            fetching: false,
+            fetchError: null,
+          }
         }
       }
       changed.Fire()
@@ -796,6 +945,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const dir = gitState.repoRoot || resolveDirectory()
     if (!dir || gitState.fetching || !gitState.remoteName) return
     const reqId = ++gitReqId
+    gitInFlight = true
     const remoteName = gitState.remoteName
     gitState = { ...gitState, fetching: true, fetchError: null }
     changed.Fire()
@@ -804,6 +954,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const fetchRes = await runGit(dir, ["fetch", "--prune", remoteName], 30)
         if (reqId !== gitReqId) return
         if (!fetchRes.ok) {
+          gitInFlight = false
           const message = String(fetchRes.stderr || fetchRes.error || "git fetch failed.").trim().slice(0, 500)
           gitState = { ...gitState, fetching: false, fetchError: message }
           changed.Fire()
@@ -811,9 +962,11 @@ module.exports = plugin.defineWindow((ctx) => {
         }
         const next = await loadGitData(gitState.directory || dir)
         if (reqId !== gitReqId) return
+        gitInFlight = false
         gitState = { ...next, fetching: false, fetchError: null }
       } catch (error) {
         if (reqId !== gitReqId) return
+        gitInFlight = false
         gitState = {
           ...gitState,
           fetching: false,
@@ -1483,15 +1636,24 @@ module.exports = plugin.defineWindow((ctx) => {
     return ui.col({ w: "full", h: "full", gap: 8, px: 12, py: 12 }, [
       ui.row({ gap: 6, align: "center" }, [
         ui.text(headerTitle, { size: 20, weight: "semibold", grow: 1 }),
+        ui.select({
+          key: "auto-refresh",
+          label: "Auto refresh interval",
+          help: "Auto refresh interval for the active section",
+          value: autoRefreshInterval,
+          options: AUTO_REFRESH_OPTIONS,
+          onChange: view.Handler(({ value }) => {
+            if (!AUTO_REFRESH_OPTIONS.some((option) => option.value === value)) return
+            autoRefreshInterval = value
+            autoRefreshStore?.Set?.(value)
+            scheduleAutoRefresh()
+            changed.Fire()
+          }),
+        }),
         ui.button({
           text: "Refresh",
           disabled: isRefreshing,
-          onPress: view.Handler(() => {
-            if (isStatusTab) refreshStatus(activeDir)
-            else if (isGitTab) refreshGit(activeDir)
-            else if (isIssuesTab) refreshIssues()
-            else refresh()
-          }),
+          onPress: view.Handler(() => refreshActiveSection()),
         }),
         ui.iconButton({
           icon: "github",
