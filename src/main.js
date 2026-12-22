@@ -1,0 +1,159 @@
+const plugin = require("@opencode/plugin")
+const ui = require("@opencode/ui")
+const { PAGE_SIZE } = require("./constants")
+const { createEmptyGitState, createEmptyStatusState } = require("./utils")
+const { createDataServices } = require("./services")
+const { createGitWatcher } = require("./watchers")
+const { createRenderer } = require("./render")
+
+module.exports = plugin.defineWindow((ctx) => {
+  const Process = ctx.GetService("Process")
+  const Layout = ctx.GetService("Layout")
+  const System = ctx.GetService("System")
+  const Sessions = ctx.GetService("Sessions")
+  const Composer = ctx.GetService("Composer")
+  let Workspace = null
+  let App = null
+  try {
+    Workspace = ctx.GetService("Workspace")
+  } catch {}
+  try {
+    App = ctx.GetService("App")
+  } catch {}
+
+  const changed = ctx.CreateSignal()
+  const search = ctx.CreateEditor("")
+  const store = {
+    state: { status: "idle" },
+    issueState: { status: "idle" },
+    statusState: createEmptyStatusState(""),
+    gitState: createEmptyGitState(""),
+    expandedDiffKey: null,
+    diffState: { key: null, status: "idle" },
+    activeSection: "prs",
+    selectedTab: "open",
+    issueScope: "open",
+    statusScope: "all",
+    gitScope: "local",
+    sortBy: "updatedAt",
+    visible: PAGE_SIZE,
+    activeDir: "",
+  }
+
+  function resetVisible() {
+    store.visible = PAGE_SIZE
+    changed.Fire()
+  }
+
+  function resolveDirectory(hint) {
+    if (hint) return hint
+    try {
+      const routed = Sessions?.Routed?.()
+      if (routed?.directory) return routed.directory
+    } catch {}
+    try {
+      const composerDir = Composer?.Directory?.()
+      if (composerDir) return composerDir
+    } catch {}
+    return store.activeDir || ""
+  }
+
+  const services = createDataServices({
+    Process,
+    store,
+    changed,
+    resolveDirectory,
+  })
+  const watcher = createGitWatcher({
+    Workspace,
+    App,
+    store,
+    services,
+  })
+  const { renderPanel } = createRenderer({
+    ui,
+    System,
+    search,
+    changed,
+    store,
+    services,
+    resolveDirectory,
+    resetVisible,
+  })
+
+  function syncDirectory(hint) {
+    const nextDir = resolveDirectory(hint)
+    if (nextDir === store.activeDir) return false
+    store.activeDir = nextDir
+    services.invalidateDirectoryRequests()
+    watcher.resetPending()
+    watcher.setup(nextDir)
+    store.gitState = createEmptyGitState(nextDir)
+    store.statusState = createEmptyStatusState(nextDir)
+    store.expandedDiffKey = null
+    store.diffState = { key: null, status: "idle" }
+    if (store.activeSection === "git") {
+      store.visible = PAGE_SIZE
+      task.spawn(() => services.refreshGit(nextDir))
+    } else if (store.activeSection === "status") {
+      store.visible = PAGE_SIZE
+      task.spawn(() => services.refreshStatus(nextDir))
+    }
+    return true
+  }
+
+  search.Changed.Connect(resetVisible)
+
+  const routedConn = Sessions?.RoutedChanged?.Connect?.((session) => {
+    const didChange = syncDirectory(session?.directory)
+    if (didChange) changed.Fire()
+  })
+  ctx.Disposing?.Connect?.(() => {
+    watcher.dispose()
+    routedConn?.Disconnect?.()
+  })
+
+  function ensureActiveSectionLoaded(asyncSpawn) {
+    if (store.activeSection === "status") {
+      if (store.statusState.status === "idle") {
+        if (asyncSpawn) task.spawn(() => services.refreshStatus(store.activeDir))
+        else services.refreshStatus(store.activeDir)
+      }
+    } else if (store.activeSection === "git") {
+      if (store.gitState.status === "idle") {
+        if (asyncSpawn) task.spawn(() => services.refreshGit(store.activeDir))
+        else services.refreshGit(store.activeDir)
+      }
+    } else if (store.activeSection === "issues") {
+      if (store.issueState.status === "idle") {
+        if (asyncSpawn) task.spawn(services.refreshIssues)
+        else services.refreshIssues()
+      }
+    } else if (store.state.status === "idle") {
+      if (asyncSpawn) task.spawn(services.refresh)
+      else services.refresh()
+    }
+  }
+
+  ctx.AddPanel({
+    id: "main",
+    title: "GitHub & Git",
+    description: "Your authored GitHub PRs and issues, plus git status and local/remote git log",
+    icon: "github",
+    onFocus: (props) => {
+      syncDirectory(props?.directory)
+      ensureActiveSectionLoaded(false)
+    },
+    render: (view, props) => {
+      syncDirectory(props?.directory)
+      ensureActiveSectionLoaded(true)
+      return view.Memo("opencode-github-git", changed.Version(), () => renderPanel(view))
+    },
+  })
+
+  ctx.AddCommand({
+    id: "open",
+    title: "Open GitHub & Git",
+    run: () => Layout.OpenPanel("main"),
+  })
+})

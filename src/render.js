@@ -1,0 +1,789 @@
+const {
+  PAGE_SIZE,
+  GIT_LOG_LIMIT,
+  MAX_DIFF_LINES,
+  MAX_ISSUE_LABELS,
+  SEARCH_URL,
+  ISSUES_SEARCH_URL,
+  SECTIONS,
+  STATE_TABS,
+  STATUS_SCOPES,
+  STATUS_GROUPS,
+  GIT_SCOPES,
+  SORT_OPTIONS,
+  PR_STATUS,
+  ISSUE_STATUS,
+  COMMIT_SCOPE_COLOR,
+  GITHUB_PR_URL,
+  GITHUB_ISSUE_URL,
+  GITHUB_REPO_URL,
+  GITHUB_COMMIT_URL,
+} = require("./constants")
+const {
+  normalizeIssueLabelColor,
+  formatCommitDate,
+  formatSyncSummary,
+  formatStatusSyncSummary,
+  shortDirName,
+  getStatusCodeMeta,
+} = require("./utils")
+const { classifyDiffLine } = require("./parsers")
+
+function createRenderer({ ui, System, search, changed, store, services, resolveDirectory, resetVisible }) {
+  function renderRows(view, rows) {
+    if (rows.length === 0) {
+      return [ui.text(`No matching ${store.selectedTab} pull requests.`, { px: 10, py: 10 })]
+    }
+    const entries = rows.slice(0, store.visible).map((pr) => {
+      const status = PR_STATUS[pr.state]
+      const id = `${pr.repository.nameWithOwner}#${pr.number}`
+      const author = pr.author?.login || "Unknown author"
+      return ui.frame({ key: id, gap: 3, px: 10, py: 8, border: "border-weak", borderSides: [1, 0, 0, 0] }, [
+        ui.row({ gap: 6, align: "center" }, [
+          ui.icon("review", { size: 15, color: status.color }),
+          ui.button({
+            text: pr.title,
+            label: `${pr.title}, ${id}`,
+            help: pr.title,
+            minW: 0,
+            variant: "ghost",
+            onPress: view.Handler(() => {
+              if (GITHUB_PR_URL.test(pr.url)) {
+                System.OpenExternal(pr.url)
+              }
+            }),
+          }),
+        ]),
+        ui.text(`${id} · ${author} · ${status.label} · Updated ${pr.updatedAt.slice(0, 10)}`, {
+          pl: 21, size: 12, color: "text-weak", wrap: true,
+        }),
+      ])
+    })
+    if (store.visible < rows.length) {
+      entries.push(ui.button({
+        key: "show-more",
+        text: "Show more",
+        onPress: view.Handler(() => {
+          store.visible += PAGE_SIZE
+          changed.Fire()
+        }),
+      }))
+    }
+    return entries
+  }
+
+  function renderIssueRows(view, rows) {
+    if (rows.length === 0) {
+      return [ui.text(`No matching ${store.issueScope} issues.`, { px: 10, py: 10 })]
+    }
+    const entries = rows.slice(0, store.visible).map((issue) => {
+      const status = ISSUE_STATUS[issue.state] || ISSUE_STATUS.open
+      const id = `${issue.repository.nameWithOwner}#${issue.number}`
+      const author = issue.author?.login || "Unknown author"
+      const comments = Number.isFinite(issue.commentsCount) ? issue.commentsCount : 0
+      const commentsLabel = `${comments} ${comments === 1 ? "comment" : "comments"}`
+      const updated = issue.updatedAt ? issue.updatedAt.slice(0, 10) : ""
+      const metaParts = [id, author, status.label, commentsLabel]
+      if (updated) metaParts.push(`Updated ${updated}`)
+      const labels = Array.isArray(issue.labels)
+        ? issue.labels.filter((label) => label && label.name)
+        : []
+      const shownLabels = labels.slice(0, MAX_ISSUE_LABELS)
+      const extraLabelCount = labels.length - shownLabels.length
+      return ui.frame({ key: `issue-${id}`, gap: 3, px: 10, py: 8, border: "border-weak", borderSides: [1, 0, 0, 0] }, [
+        ui.row({ gap: 6, align: "center" }, [
+          ui.icon(status.icon, { size: 15, color: status.color }),
+          ui.button({
+            text: issue.title,
+            label: `${issue.title}, ${id}`,
+            help: issue.title,
+            minW: 0,
+            variant: "ghost",
+            onPress: view.Handler(() => {
+              if (GITHUB_ISSUE_URL.test(issue.url)) {
+                System.OpenExternal(issue.url)
+              }
+            }),
+          }),
+        ]),
+        ui.text(metaParts.join(" · "), {
+          pl: 21, size: 12, color: "text-weak", wrap: true,
+        }),
+        ...(shownLabels.length > 0
+          ? [
+              ui.row({ gap: 4, pl: 21, align: "center", wrap: true }, [
+                ...shownLabels.map((label, index) => {
+                  const color = normalizeIssueLabelColor(label.color)
+                  return ui.frame({
+                    key: `issue-${id}-label-${index}`,
+                    px: 6,
+                    py: 1,
+                    radius: 10,
+                    border: color || "border-weak",
+                    borderWidth: 1,
+                  }, [
+                    ui.text(label.name, { size: 11, color: "text-weak", noWrap: true }),
+                  ])
+                }),
+                ...(extraLabelCount > 0
+                  ? [ui.text(`+${extraLabelCount}`, { size: 11, color: "text-weak" })]
+                  : []),
+              ]),
+            ]
+          : []),
+      ])
+    })
+    if (store.visible < rows.length) {
+      entries.push(ui.button({
+        key: "show-more-issues",
+        text: "Show more",
+        onPress: view.Handler(() => {
+          store.visible += PAGE_SIZE
+          changed.Fire()
+        }),
+      }))
+    }
+    return entries
+  }
+
+  function renderCommitRows(view, commits) {
+    if (commits.length === 0) {
+      let emptyText = "No matching commits."
+      if (!search.Text().trim()) {
+        if (store.gitScope === "remote" && !store.gitState.remoteName) {
+          emptyText = "No Git remote configured."
+        } else if (store.gitScope === "remote" && !store.gitState.remoteRef) {
+          emptyText = "No remote-tracking ref found. Click Fetch to update remotes."
+        } else {
+          emptyText = "No commits yet."
+        }
+      }
+      return [ui.text(emptyText, { px: 10, py: 10, color: "text-weak" })]
+    }
+    const repoUrl = store.gitState.githubRepoUrl
+    const iconColor = COMMIT_SCOPE_COLOR[store.gitScope]
+    const entries = commits.slice(0, store.visible).map((commit) => {
+      const commitUrl = repoUrl ? `${repoUrl}/commit/${commit.hash}` : null
+      const canOpen = commitUrl && GITHUB_COMMIT_URL.test(commitUrl)
+      const metaParts = [commit.author, formatCommitDate(commit.date)].filter(Boolean)
+      if (commit.refs) metaParts.push(commit.refs)
+      return ui.frame({
+        key: `${store.gitScope}-${commit.hash}`,
+        gap: 3,
+        px: 10,
+        py: 8,
+        border: "border-weak",
+        borderSides: [1, 0, 0, 0],
+      }, [
+        ui.row({ gap: 6, align: "center" }, [
+          ui.icon("branch", { size: 14, color: iconColor }),
+          canOpen
+            ? ui.button({
+                text: commit.subject,
+                label: `${commit.subject}, ${commit.shortHash}`,
+                help: `${commit.subject} (${commit.shortHash}) — open on GitHub`,
+                minW: 0,
+                variant: "ghost",
+                onPress: view.Handler(() => {
+                  if (GITHUB_COMMIT_URL.test(commitUrl)) {
+                    System.OpenExternal(commitUrl)
+                  }
+                }),
+              })
+            : ui.text(commit.subject, { minW: 0, grow: 1, weight: "medium", wrap: true }),
+        ]),
+        ui.row({ gap: 6, pl: 20, align: "center", wrap: true }, [
+          ui.text(commit.shortHash, { size: 12, mono: true, color: "text-weak" }),
+          ui.text(`· ${metaParts.join(" · ")}`, { size: 12, color: "text-weak", wrap: true }),
+        ]),
+      ])
+    })
+    if (store.visible < commits.length) {
+      entries.push(ui.button({
+        key: "show-more-commits",
+        text: "Show more",
+        onPress: view.Handler(() => {
+          store.visible += PAGE_SIZE
+          changed.Fire()
+        }),
+      }))
+    }
+    return entries
+  }
+
+  function renderGitMeta() {
+    const gitState = store.gitState
+    const isReady = gitState.status === "ready"
+    if (!isReady && !gitState.fetchError) return []
+    const branchLabel = gitState.branch || "HEAD (detached)"
+    const syncText = isReady ? formatSyncSummary(gitState) : ""
+    const remoteLabel = isReady
+      ? (gitState.remoteRef || (gitState.remoteUsingAllRefs ? `${gitState.remoteName}/*` : gitState.remoteName || "none"))
+      : ""
+    return [
+      ui.col({ w: "full", gap: 4, px: 10, py: 5, fill: "surface-1", border: "border-weak", borderSides: [1, 0, 0, 0] }, [
+        ...(isReady
+          ? [
+              ui.row({ gap: 6, align: "center", wrap: true }, [
+                ui.text(shortDirName(gitState.repoRoot), { size: 11, weight: "medium", color: "text-weak" }),
+                ui.text("·", { size: 11, color: "text-weak" }),
+                ui.text(branchLabel, { size: 11, mono: true, color: "text-weak" }),
+                ...(remoteLabel ? [
+                  ui.text("⇄", { size: 11, color: "text-weak" }),
+                  ui.text(remoteLabel, { size: 11, mono: true, color: "text-weak" }),
+                ] : []),
+                ...(syncText ? [
+                  ui.text(`· ${syncText}`, { size: 11, tabular: true, color: "text-weak" }),
+                ] : []),
+                ...(!gitState.hasUpstream && gitState.remoteRef ? [
+                  ui.text("(no upstream)", { size: 11, color: "text-weak" }),
+                ] : []),
+              ]),
+            ]
+          : []),
+        ...(gitState.fetchError
+          ? [ui.text(`Fetch failed: ${gitState.fetchError}`, { size: 11, color: "#f85149", wrap: true })]
+          : []),
+      ]),
+    ]
+  }
+
+  function renderDiffPreview(entry) {
+    const diffState = store.diffState
+    const frameProps = {
+      key: `diff-${entry.key}`,
+      mt: 4,
+      ml: 18,
+      px: 8,
+      py: 6,
+      fill: "surface-1",
+      border: "border-weak",
+      borderWidth: 1,
+      radius: 6,
+    }
+    if (diffState.key !== entry.key || diffState.status === "idle" || diffState.status === "loading") {
+      return ui.frame(frameProps, [
+        ui.text("Loading diff…", { size: 11, color: "text-weak" }),
+      ])
+    }
+    if (diffState.status === "error") {
+      return ui.frame(frameProps, [
+        ui.text(`Could not load diff: ${diffState.message}`, { size: 11, color: "#f85149", wrap: true }),
+      ])
+    }
+    if (diffState.note) {
+      return ui.frame(frameProps, [
+        ui.text(diffState.note, { size: 11, color: "text-weak", wrap: true }),
+      ])
+    }
+    return ui.frame(frameProps, [
+      ui.col({ w: "full", gap: 1, scrollX: true }, diffState.lines.map((line, index) => {
+        const style = classifyDiffLine(line)
+        return ui.text(line || " ", {
+          key: `diff-line-${index}`,
+          size: 11,
+          mono: true,
+          noWrap: true,
+          selectable: true,
+          ...(style.color ? { color: style.color } : {}),
+          ...(style.weight ? { weight: style.weight } : {}),
+        })
+      })),
+      ...(diffState.truncated
+        ? [
+            ui.text(`… Diff truncated (showing first ${MAX_DIFF_LINES} lines).`, {
+              pt: 4,
+              size: 11,
+              color: "text-weak",
+            }),
+          ]
+        : []),
+    ])
+  }
+
+  function renderStatusEntryRow(view, entry, groupLabel) {
+    const meta = getStatusCodeMeta(entry.code, entry.group)
+    const isExpanded = store.expandedDiffKey === entry.key
+    const displayPath = entry.origPath ? `${entry.origPath} → ${entry.path}` : entry.path
+    return ui.frame({
+      key: entry.key,
+      gap: 2,
+      px: 10,
+      py: 6,
+      border: "border-weak",
+      borderSides: [1, 0, 0, 0],
+    }, [
+      ui.row({ gap: 6, align: "center" }, [
+        ui.icon(isExpanded ? "chevron-down" : "chevron-right", { size: 13, color: "text-weak" }),
+        ui.text(entry.code, {
+          size: 11,
+          mono: true,
+          weight: "semibold",
+          color: meta.color,
+          noWrap: true,
+        }),
+        ui.button({
+          text: displayPath,
+          label: `${groupLabel}: ${displayPath} (${meta.label})`,
+          help: isExpanded ? "Click to hide diff" : "Click to preview diff",
+          minW: 0,
+          variant: "ghost",
+          onPress: view.Handler(() => services.toggleDiff(entry)),
+        }),
+      ]),
+      ...(isExpanded ? [renderDiffPreview(entry)] : []),
+    ])
+  }
+
+  function renderStatusRows(view, groupedEntries) {
+    const hasQuery = Boolean(search.Text().trim())
+    const totalMatches = STATUS_GROUPS.reduce((sum, { id }) => sum + groupedEntries[id].length, 0)
+    if (totalMatches === 0) {
+      if (hasQuery) {
+        return [ui.text("No matching files.", { px: 10, py: 10, color: "text-weak" })]
+      }
+      if (store.statusScope === "all") {
+        return [ui.text("Working tree is clean.", { px: 10, py: 10, color: "text-weak" })]
+      }
+      const scopeLabel = STATUS_SCOPES.find((s) => s.id === store.statusScope)?.label?.toLowerCase() || store.statusScope
+      return [ui.text(`No ${scopeLabel} files.`, { px: 10, py: 10, color: "text-weak" })]
+    }
+
+    const entries = []
+    let remaining = store.visible
+    const groupsToRender = store.statusScope === "all"
+      ? STATUS_GROUPS.filter(({ id }) => groupedEntries[id].length > 0)
+      : STATUS_GROUPS.filter(({ id }) => id === store.statusScope)
+
+    for (const { id, label } of groupsToRender) {
+      const items = groupedEntries[id]
+      if (items.length === 0 || remaining <= 0) continue
+      if (store.statusScope === "all") {
+        entries.push(ui.row({
+          key: `status-group-${id}`,
+          w: "full",
+          gap: 6,
+          px: 10,
+          py: 5,
+          align: "center",
+          fill: "surface-1",
+          border: "border-weak",
+          borderSides: [1, 0, 0, 0],
+        }, [
+          ui.text(label, { size: 11, weight: "semibold", color: "text-weak" }),
+          ui.text(String(items.length), { size: 11, tabular: true, color: "text-weak" }),
+        ]))
+      }
+      const slice = items.slice(0, remaining)
+      remaining -= slice.length
+      for (const entry of slice) {
+        entries.push(renderStatusEntryRow(view, entry, label))
+      }
+    }
+
+    if (store.visible < totalMatches) {
+      entries.push(ui.button({
+        key: "show-more-status",
+        text: "Show more",
+        onPress: view.Handler(() => {
+          store.visible += PAGE_SIZE
+          changed.Fire()
+        }),
+      }))
+    }
+    return entries
+  }
+
+  function renderStatusMeta() {
+    const statusState = store.statusState
+    if (statusState.status !== "ready") return []
+    const branchLabel = statusState.detached
+      ? "HEAD (detached)"
+      : statusState.branch || "HEAD"
+    const syncText = formatStatusSyncSummary(statusState)
+    const stateText = statusState.totalCount === 0
+      ? "Clean"
+      : `${statusState.totalCount} ${statusState.totalCount === 1 ? "change" : "changes"}`
+    return [
+      ui.col({ w: "full", gap: 4, px: 10, py: 5, fill: "surface-1", border: "border-weak", borderSides: [1, 0, 0, 0] }, [
+        ui.row({ gap: 6, align: "center", wrap: true }, [
+          ui.text(shortDirName(statusState.repoRoot), { size: 11, weight: "medium", color: "text-weak" }),
+          ui.text("·", { size: 11, color: "text-weak" }),
+          ui.text(branchLabel, { size: 11, mono: true, color: "text-weak" }),
+          ...(statusState.upstream ? [
+            ui.text("⇄", { size: 11, color: "text-weak" }),
+            ui.text(statusState.upstream, { size: 11, mono: true, color: "text-weak" }),
+          ] : []),
+          ...(syncText ? [
+            ui.text(`· ${syncText}`, { size: 11, tabular: true, color: "text-weak" }),
+          ] : []),
+          ui.text(`· ${stateText}`, {
+            size: 11,
+            tabular: true,
+            color: statusState.totalCount === 0 ? "#3fb950" : "text-weak",
+          }),
+          ...(statusState.initial ? [
+            ui.text("(no commits yet)", { size: 11, color: "text-weak" }),
+          ] : []),
+        ]),
+      ]),
+    ]
+  }
+
+  function renderPanel(view) {
+    const { state, issueState, statusState, gitState, activeSection } = store
+    const isGitTab = activeSection === "git"
+    const isStatusTab = activeSection === "status"
+    const isIssuesTab = activeSection === "issues"
+    const query = search.Text().trim().toLowerCase()
+    const tabs = state.tabs
+    const issueTabs = issueState.tabs
+    const matching = (tab) => (tabs?.[tab] || []).filter((pr) =>
+      `${pr.title} ${pr.repository.nameWithOwner}#${pr.number}`.toLowerCase().includes(query),
+    )
+    const matchingIssues = (scope) => (issueTabs?.[scope] || []).filter((issue) => {
+      const labelText = Array.isArray(issue.labels)
+        ? issue.labels.map((label) => label?.name || "").join(" ")
+        : ""
+      return `${issue.title || ""} ${issue.repository?.nameWithOwner || ""}#${issue.number} ${issue.author?.login || ""} ${labelText}`
+        .toLowerCase()
+        .includes(query)
+    })
+    const matchingStatusGroup = (groupId) => (statusState.groups?.[groupId] || []).filter((entry) => {
+      const meta = getStatusCodeMeta(entry.code, entry.group)
+      return `${entry.path} ${entry.origPath || ""} ${entry.code} ${meta.label} ${groupId}`
+        .toLowerCase()
+        .includes(query)
+    })
+    const matchingCommits = (scope) => (gitState.commits?.[scope] || []).filter((commit) =>
+      `${commit.subject} ${commit.shortHash} ${commit.hash} ${commit.author} ${commit.refs}`.toLowerCase().includes(query),
+    )
+    const openRows = matching("open")
+    const closedRows = matching("closed")
+    const openIssueRows = matchingIssues("open")
+    const closedIssueRows = matchingIssues("closed")
+    const statusReady = statusState.status === "ready"
+    const filteredStatus = {
+      conflicts: statusReady ? matchingStatusGroup("conflicts") : [],
+      staged: statusReady ? matchingStatusGroup("staged") : [],
+      unstaged: statusReady ? matchingStatusGroup("unstaged") : [],
+      untracked: statusReady ? matchingStatusGroup("untracked") : [],
+    }
+    const statusTotalCount =
+      filteredStatus.conflicts.length +
+      filteredStatus.staged.length +
+      filteredStatus.unstaged.length +
+      filteredStatus.untracked.length
+    const localCommits = gitState.status === "ready" ? matchingCommits("local") : []
+    const remoteCommits = gitState.status === "ready" ? matchingCommits("remote") : []
+
+    let content = [ui.text("Loading pull requests…", { px: 10, py: 10 })]
+    if (isStatusTab) {
+      if (statusState.status === "no-workspace") {
+        content = [ui.text("Open a workspace folder to view its Git status.", { px: 10, py: 10, color: "text-weak" })]
+      } else if (statusState.status === "idle" || statusState.status === "loading") {
+        content = [ui.text("Loading Git status…", { px: 10, py: 10 })]
+      } else if (statusState.status === "error") {
+        content = [
+          ui.text("Could not load Git status.", { px: 10, pt: 10 }),
+          ui.text(statusState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
+        ]
+      } else if (statusReady) {
+        content = renderStatusRows(view, filteredStatus)
+      }
+    } else if (isGitTab) {
+      if (gitState.status === "no-workspace") {
+        content = [ui.text("Open a workspace folder to view its Git log.", { px: 10, py: 10, color: "text-weak" })]
+      } else if (gitState.status === "idle" || gitState.status === "loading") {
+        content = [ui.text("Loading Git log…", { px: 10, py: 10 })]
+      } else if (gitState.status === "error") {
+        content = [
+          ui.text("Could not load Git log.", { px: 10, pt: 10 }),
+          ui.text(gitState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
+        ]
+      } else if (gitState.status === "ready") {
+        const rows = store.gitScope === "local" ? localCommits : remoteCommits
+        content = renderCommitRows(view, rows)
+      }
+    } else if (isIssuesTab) {
+      if (issueState.status === "idle" || issueState.status === "loading") {
+        content = [ui.text("Loading issues…", { px: 10, py: 10 })]
+      } else if (issueState.status === "error") {
+        content = [
+          ui.text("Could not load your issues.", { px: 10, pt: 10 }),
+          ui.text(issueState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
+        ]
+      } else if (issueState.status === "ready") {
+        const rows = store.issueScope === "open" ? openIssueRows : closedIssueRows
+        rows.sort((a, b) => (b[store.sortBy] || "").localeCompare(a[store.sortBy] || ""))
+        content = renderIssueRows(view, rows)
+      }
+    } else {
+      if (state.status === "error") {
+        content = [
+          ui.text("Could not load your pull requests.", { px: 10, pt: 10 }),
+          ui.text(state.message, { px: 10, pb: 10, color: "text-weak" }),
+        ]
+      }
+      if (state.status === "ready") {
+        const rows = store.selectedTab === "open" ? openRows : closedRows
+        rows.sort((a, b) => b[store.sortBy].localeCompare(a[store.sortBy]))
+        content = renderRows(view, rows)
+      }
+    }
+
+    const isRefreshing = isStatusTab
+      ? statusState.status === "loading"
+      : isGitTab
+        ? gitState.status === "loading"
+        : isIssuesTab
+          ? issueState.status === "loading"
+          : state.status === "loading"
+    const headerTitle = isStatusTab
+      ? "Git status"
+      : isGitTab
+        ? "Git log"
+        : isIssuesTab
+          ? "Authored issues"
+          : "Authored by me"
+    const headerGithubUrl = isStatusTab && statusState.githubRepoUrl
+      ? statusState.githubRepoUrl
+      : isGitTab && gitState.githubRepoUrl
+        ? gitState.githubRepoUrl
+        : isIssuesTab
+          ? ISSUES_SEARCH_URL
+          : SEARCH_URL
+    const headerGithubLabel = (isStatusTab && statusState.githubRepoUrl) || (isGitTab && gitState.githubRepoUrl)
+      ? "View repository on GitHub"
+      : isIssuesTab
+        ? "View authored issues on GitHub"
+        : "View authored PRs on GitHub"
+    const showLimitNote = isStatusTab
+      ? false
+      : isGitTab
+        ? gitState.status === "ready" && gitState.limited?.[store.gitScope]
+        : isIssuesTab
+          ? Boolean(issueState.limited)
+          : Boolean(state.limited)
+    const searchLabel = isStatusTab
+      ? "Filter changed files"
+      : isGitTab
+        ? "Filter commits"
+        : isIssuesTab
+          ? "Filter issues"
+          : "Filter pull requests"
+    const searchPlaceholder = isStatusTab
+      ? "Filter by path or status (e.g. modified, staged, untracked)"
+      : isGitTab
+        ? "Filter by message, hash, author, or ref"
+        : isIssuesTab
+          ? "Filter by title, repository, #number, author, or label"
+          : "Filter by title, repository, or #number"
+
+    const hasConflicts = Boolean(statusState.groups?.conflicts?.length) || store.statusScope === "conflicts"
+    const visibleStatusScopes = STATUS_SCOPES.filter(({ id }) => id !== "conflicts" || hasConflicts)
+
+    const subTabRow = isStatusTab
+      ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1", wrap: true }, [
+          ...visibleStatusScopes.map(({ id, label }) => {
+            const count = id === "all" ? statusTotalCount : filteredStatus[id].length
+            return ui.button({
+              key: `status-scope-${id}`,
+              text: statusReady ? `${label}  ${count}` : label,
+              pressed: store.statusScope === id,
+              variant: store.statusScope === id ? "neutral" : "ghost-muted",
+              onPress: view.Handler(() => {
+                store.statusScope = id
+                resetVisible()
+              }),
+            })
+          }),
+        ])
+      : isGitTab
+        ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1" }, [
+            ...GIT_SCOPES.map(({ id, label }) => {
+              const count = id === "local" ? localCommits.length : remoteCommits.length
+              return ui.button({
+                key: `git-scope-${id}`,
+                text: gitState.status === "ready" ? `${label}  ${count}` : label,
+                pressed: store.gitScope === id,
+                variant: store.gitScope === id ? "neutral" : "ghost-muted",
+                onPress: view.Handler(() => {
+                  store.gitScope = id
+                  resetVisible()
+                }),
+              })
+            }),
+            ui.spacer({ grow: 1 }),
+            ui.button({
+              key: "git-fetch",
+              text: gitState.fetching ? "Fetching…" : "Fetch",
+              icon: "download",
+              size: "small",
+              variant: "ghost",
+              loading: gitState.fetching,
+              disabled: gitState.status !== "ready" || !gitState.remoteName || gitState.fetching,
+              help: gitState.remoteName
+                ? `Fetch ${gitState.remoteName} (--prune)`
+                : "No Git remote configured",
+              onPress: view.Handler(services.fetchRemote),
+            }),
+          ])
+        : ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1" }, [
+            ...STATE_TABS.map(({ id, label }) => {
+              const isLoaded = isIssuesTab ? Boolean(issueTabs) : Boolean(tabs)
+              const count = isIssuesTab
+                ? (id === "open" ? openIssueRows.length : closedIssueRows.length)
+                : (id === "open" ? openRows.length : closedRows.length)
+              const current = isIssuesTab ? store.issueScope : store.selectedTab
+              return ui.button({
+                key: `${activeSection}-${id}`,
+                text: isLoaded ? `${label}  ${count}` : label,
+                pressed: current === id,
+                variant: current === id ? "neutral" : "ghost-muted",
+                onPress: view.Handler(() => {
+                  if (isIssuesTab) store.issueScope = id
+                  else store.selectedTab = id
+                  resetVisible()
+                }),
+              })
+            }),
+            ui.spacer({ grow: 1 }),
+            ui.select({
+              label: isIssuesTab ? "Sort issues" : "Sort pull requests",
+              value: store.sortBy,
+              options: SORT_OPTIONS,
+              onChange: view.Handler(({ value }) => {
+                if (!SORT_OPTIONS.some((option) => option.value === value)) return
+                store.sortBy = value
+                resetVisible()
+              }),
+            }),
+          ])
+
+    return ui.col({ w: "full", h: "full", gap: 8, px: 12, py: 12 }, [
+      ui.row({ gap: 6, align: "center" }, [
+        ui.text(headerTitle, { size: 20, weight: "semibold", grow: 1 }),
+        ui.button({
+          text: "Refresh",
+          disabled: isRefreshing,
+          onPress: view.Handler(() => services.refreshActiveSection()),
+        }),
+        ui.iconButton({
+          icon: "github",
+          label: headerGithubLabel,
+          variant: "ghost",
+          onPress: view.Handler(() => {
+            if (
+              headerGithubUrl === SEARCH_URL ||
+              headerGithubUrl === ISSUES_SEARCH_URL ||
+              GITHUB_REPO_URL.test(headerGithubUrl)
+            ) {
+              System.OpenExternal(headerGithubUrl)
+            }
+          }),
+        }),
+      ]),
+      ui.row({
+        w: "full",
+        gap: 4,
+        px: 4,
+        py: 4,
+        align: "center",
+        fill: "surface-1",
+        border: "border-weak",
+        borderWidth: 1,
+        radius: 8,
+      }, SECTIONS.map(({ id, label }) => {
+        const count = id === "prs"
+          ? (tabs ? openRows.length + closedRows.length : null)
+          : id === "issues"
+            ? (issueTabs ? openIssueRows.length + closedIssueRows.length : null)
+            : id === "status"
+              ? (statusReady ? statusTotalCount : null)
+              : (gitState.status === "ready" ? (store.gitScope === "local" ? localCommits.length : remoteCommits.length) : null)
+        return ui.button({
+          key: `section-${id}`,
+          text: count !== null ? `${label}  ${count}` : label,
+          size: "small",
+          grow: 1,
+          pressed: activeSection === id,
+          variant: activeSection === id ? "neutral" : "ghost-muted",
+          onPress: view.Handler(() => {
+            store.activeSection = id
+            store.visible = PAGE_SIZE
+            if (id === "status") {
+              const dir = resolveDirectory()
+              if (dir !== store.activeDir || store.statusState.status === "idle") {
+                services.refreshStatus(dir)
+                return
+              }
+            } else if (id === "git") {
+              const dir = resolveDirectory()
+              if (dir !== store.activeDir || store.gitState.status === "idle") {
+                services.refreshGit(dir)
+                return
+              }
+            } else if (id === "issues") {
+              if (store.issueState.status === "idle") {
+                services.refreshIssues()
+                return
+              }
+            } else if (store.state.status === "idle") {
+              services.refresh()
+              return
+            }
+            changed.Fire()
+          }),
+        })
+      })),
+      ui.field({
+        key: "search",
+        editor: search,
+        w: "full",
+        label: searchLabel,
+        placeholder: searchPlaceholder,
+        icon: "magnifying-glass",
+        clearable: query !== "",
+      }),
+      ui.frame({ w: "full", grow: 1, minH: 0, border: "border-weak", borderWidth: 1 }, [
+        subTabRow,
+        ...(isStatusTab ? renderStatusMeta() : []),
+        ...(isGitTab ? renderGitMeta() : []),
+        ui.col({
+          key: isStatusTab
+            ? `status-${store.statusScope}-${statusState.directory}`
+            : isGitTab
+              ? `git-${store.gitScope}-${gitState.directory}`
+              : isIssuesTab
+                ? `issues-${store.issueScope}`
+                : store.selectedTab,
+          w: "full",
+          grow: 1,
+          minH: 0,
+          scrollY: true,
+        }, content),
+      ]),
+      ...(showLimitNote
+        ? [
+            ui.text(
+              isGitTab
+                ? `Showing up to ${GIT_LOG_LIMIT} recent commits.`
+                : isIssuesTab
+                  ? "Showing up to 1,000 recent issues from GitHub search."
+                  : "Showing up to 1,000 recent PRs from GitHub search.",
+              { color: "text-weak" },
+            ),
+          ]
+        : []),
+    ])
+  }
+
+  return {
+    renderPanel,
+  }
+}
+
+module.exports = {
+  createRenderer,
+}
