@@ -1987,10 +1987,33 @@
           const remoteName = statusState.remoteName
           const branch = statusState.branch
           const aheadCount = statusState.aheadBehind?.ahead || 0
-          const prompt = settingUpstream
-            ? `In ${dir}, push branch \`${branch}\` to remote \`${remoteName}\` and set upstream (\`git push -u ${remoteName} ${branch}\`). Report the result clearly.`
-            : `In ${dir}, push branch \`${branch}\`${aheadCount > 0 ? ` (${aheadCount} ${aheadCount === 1 ? "commit" : "commits"} ahead)` : ""} to \`${statusState.upstream}\` (\`git push\`). Report the result clearly.`
-          sendPromptToSession(prompt, "push", "Push prompt sent to session.")
+          const pushInstruction = settingUpstream
+            ? `push branch \`${branch}\` to remote \`${remoteName}\` and set upstream (\`git push -u ${remoteName} ${branch}\`)`
+            : `push branch \`${branch}\`${aheadCount > 0 ? ` (${aheadCount} ${aheadCount === 1 ? "commit" : "commits"} ahead)` : ""} to \`${statusState.upstream}\` (\`git push\`)`
+          const groups = statusState.groups || {}
+          const stagedEntries = groups.staged || []
+          const unstagedEntries = groups.unstaged || []
+          const trackedChanges = stagedEntries.length + unstagedEntries.length
+          let prompt
+          if (trackedChanges > 0) {
+            const useStaged = stagedEntries.length > 0
+            const fileLines = (useStaged
+              ? stagedEntries.map((entry) => `- ${entry.code} ${entry.origPath ? `${entry.origPath} -> ${entry.path}` : entry.path}`)
+              : unstagedEntries.map((entry) => `- ${entry.code} ${entry.path}`)
+            ).slice(0, 50)
+            const commitInstruction = useStaged
+              ? "review the currently staged Git changes (git diff --cached), write a concise commit message, and run git commit"
+              : "review the current tracked Git changes (git diff), stage only the listed changed files (do not stage untracked files), write a concise commit message, and run git commit"
+            prompt = [
+              `In ${dir}, ${commitInstruction}, then ${pushInstruction}. Report the result clearly.`,
+              "",
+              useStaged ? "Staged files:" : "Changed files:",
+              ...fileLines,
+            ].join("\n")
+          } else {
+            prompt = `In ${dir}, ${pushInstruction}. Report the result clearly.`
+          }
+          sendPromptToSession(prompt, "push", trackedChanges > 0 ? "Commit & push prompt sent to session." : "Push prompt sent to session.")
         }
 
         function discardEntry(entry) {
@@ -4821,7 +4844,8 @@
             !statusState.detached &&
             Boolean(statusState.branch) &&
             Boolean(statusState.remoteName) &&
-            !upToDate
+            conflictsCount === 0 &&
+            (!upToDate || commitChangesCount > 0)
           const showRelease = Boolean(activeRepoInfo?.hasPluginToml)
           const currentReleaseVersion = showRelease
             ? (activeRepoInfo.pluginVersion || activeRepoInfo.projectVersion)
@@ -4857,17 +4881,23 @@
             : aheadCount > 0
               ? `Push ↑${aheadCount}`
               : "Push"
-          const pushHelp = statusState.initial
-            ? "No commits to push yet"
-            : statusState.detached || !statusState.branch
-              ? "Cannot push from a detached HEAD"
-              : !statusState.remoteName
-                ? "No Git remote configured"
-                : upToDate
-                  ? "Already up to date with upstream"
-                  : hasUpstream
-                    ? `Send push prompt to session (${statusState.upstream})`
-                    : `Send push prompt to session (set upstream ${statusState.remoteName}/${statusState.branch})`
+          const pushHelp = conflictsCount > 0
+            ? "Resolve conflicts before pushing"
+            : statusState.initial
+              ? "No commits to push yet"
+              : statusState.detached || !statusState.branch
+                ? "Cannot push from a detached HEAD"
+                : !statusState.remoteName
+                  ? "No Git remote configured"
+                  : commitChangesCount > 0
+                    ? hasUpstream
+                      ? `Send commit & push prompt to session (${statusState.upstream})`
+                      : `Send commit & push prompt to session (set upstream ${statusState.remoteName}/${statusState.branch})`
+                    : upToDate
+                      ? "Already up to date with upstream"
+                      : hasUpstream
+                        ? `Send push prompt to session (${statusState.upstream})`
+                        : `Send push prompt to session (set upstream ${statusState.remoteName}/${statusState.branch})`
           const commitHelp = conflictsCount > 0
             ? "Resolve conflicts before committing"
             : commitChangesCount === 0

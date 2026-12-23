@@ -196,7 +196,8 @@ function createStatusRenderers(ctx) {
       !statusState.detached &&
       Boolean(statusState.branch) &&
       Boolean(statusState.remoteName) &&
-      !upToDate
+      conflictsCount === 0 &&
+      (!upToDate || commitChangesCount > 0)
     const showRelease = Boolean(activeRepoInfo?.hasPluginToml)
     const currentReleaseVersion = showRelease
       ? (activeRepoInfo.pluginVersion || activeRepoInfo.projectVersion)
@@ -232,17 +233,23 @@ function createStatusRenderers(ctx) {
       : aheadCount > 0
         ? `Push ↑${aheadCount}`
         : "Push"
-    const pushHelp = statusState.initial
-      ? "No commits to push yet"
-      : statusState.detached || !statusState.branch
-        ? "Cannot push from a detached HEAD"
-        : !statusState.remoteName
-          ? "No Git remote configured"
-          : upToDate
-            ? "Already up to date with upstream"
-            : hasUpstream
-              ? `Send push prompt to session (${statusState.upstream})`
-              : `Send push prompt to session (set upstream ${statusState.remoteName}/${statusState.branch})`
+    const pushHelp = conflictsCount > 0
+      ? "Resolve conflicts before pushing"
+      : statusState.initial
+        ? "No commits to push yet"
+        : statusState.detached || !statusState.branch
+          ? "Cannot push from a detached HEAD"
+          : !statusState.remoteName
+            ? "No Git remote configured"
+            : commitChangesCount > 0
+              ? hasUpstream
+                ? `Send commit & push prompt to session (${statusState.upstream})`
+                : `Send commit & push prompt to session (set upstream ${statusState.remoteName}/${statusState.branch})`
+              : upToDate
+                ? "Already up to date with upstream"
+                : hasUpstream
+                  ? `Send push prompt to session (${statusState.upstream})`
+                  : `Send push prompt to session (set upstream ${statusState.remoteName}/${statusState.branch})`
     const commitHelp = conflictsCount > 0
       ? "Resolve conflicts before committing"
       : commitChangesCount === 0
