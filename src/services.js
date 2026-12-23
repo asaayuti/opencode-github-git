@@ -20,7 +20,7 @@ const {
 const {
   parseGithubRepoUrl,
   formatGithubRepoSlug,
-  bumpPatchVersion,
+  isSemverVersion,
   createEmptyGitState,
   createEmptyStatusState,
   createEmptyActionsState,
@@ -1356,25 +1356,27 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
       return
     }
     const currentVersion = repoInfo.pluginVersion || repoInfo.projectVersion
-    const nextVersion = bumpPatchVersion(currentVersion)
-    if (!nextVersion) {
-      store.gitAction = { busy: false, kind: null, error: `Could not compute next patch version from "${currentVersion}".`, message: null }
+    if (!isSemverVersion(currentVersion)) {
+      store.gitAction = { busy: false, kind: null, error: `Could not determine a valid SemVer version from "${currentVersion}".`, message: null }
       changed.Fire()
       return
     }
     const targetManifests = repoInfo.hasPackageJson ? "`plugin.toml` and `package.json`" : "`plugin.toml`"
     const slug = repoInfo.githubRepoUrl ? formatGithubRepoSlug(repoInfo.githubRepoUrl) : ""
     const updateTarget = slug ? `github:${slug}` : repoInfo.pluginId
+    const latestTag = repoInfo.latestTag || "none"
+    const branchTarget = `${statusState.remoteName}/${statusState.branch}`
     const prompt = [
-      `In ${dir}, prepare and publish patch release \`v${nextVersion}\` (from \`${currentVersion}\`):`,
-      `1. Bump the version to \`${nextVersion}\` in ${targetManifests} (and rebuild bundle if the repo has a build/bundle script).`,
-      `2. Review changes, commit them, and push to \`${statusState.remoteName}/${statusState.branch}\`.`,
-      `3. Wait for GitHub Actions CI to pass for the pushed commit.`,
-      `4. Create annotated tag \`v${nextVersion}\`, push it, and publish GitHub Release \`v${nextVersion}\` with concise release notes.`,
-      `5. Update the installed plugin (\`opencode plugin update ${updateTarget}\`) and verify the installed version.`,
-      "Report each step and result clearly.",
+      `In ${dir}, prepare and publish the next release following the app-versioning rules (SemVer 2.0.0, Keep a Changelog, annotated tags). The user already pressed the Release button, so treat that as explicit approval to proceed without asking for further confirmation:`,
+      `Current version: \`${currentVersion}\` in ${targetManifests}; latest tag: \`${latestTag}\`.`,
+      "",
+      "1. Review changes since the latest tag and the working tree; identify all version sources and whether CHANGELOG.md exists.",
+      "2. Determine the appropriate SemVer bump (MAJOR, MINOR, or PATCH) with a reason based on the actual changes. Do not pause for confirmation.",
+      `3. Update the version in ${targetManifests} (and rebuild the bundle if the repo has a build/bundle script), update CHANGELOG.md using Keep a Changelog (create it if missing), and run the relevant checks.`,
+      `4. Commit and push to \`${branchTarget}\`, wait for GitHub Actions CI to pass, create and push annotated tag \`vX.Y.Z\`, publish GitHub Release \`vX.Y.Z\` with concise release notes, then update the installed plugin (\`opencode plugin update ${updateTarget}\`) and verify the installed version.`,
+      "Never delete, move, or overwrite an already published version tag; if a mistake happens after publishing, create a new patch release. Do not ask for confirmation at any step; report each step and result clearly.",
     ].join("\n")
-    sendPromptToSession(prompt, "release", `Release v${nextVersion} prompt sent to session.`)
+    sendPromptToSession(prompt, "release", "Release prompt sent to session.")
   }
 
   function refreshReleases(targetDir, options) {

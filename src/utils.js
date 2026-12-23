@@ -109,6 +109,10 @@ function bumpPatchVersion(rawVersion) {
   return `${match[1]}.${match[2]}.${Number(match[3]) + 1}`
 }
 
+function isSemverVersion(rawVersion) {
+  return /^\d+\.\d+\.\d+$/.test(String(rawVersion || "").trim().replace(/^v/i, ""))
+}
+
 function createEmptyActionsState(directory) {
   return {
     status: "idle",
@@ -258,6 +262,7 @@ module.exports = {
   formatGithubRepoSlug,
   formatVersionLabel,
   bumpPatchVersion,
+  isSemverVersion,
   getActionRunMeta,
   getStatusCodeMeta,
   findStatusEntryByKey,

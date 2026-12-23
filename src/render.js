@@ -42,7 +42,7 @@ const {
   formatStatusSyncSummary,
   formatGithubRepoSlug,
   formatVersionLabel,
-  bumpPatchVersion,
+  isSemverVersion,
   shortDirName,
   formatBranchTrack,
   isValidBranchName,
@@ -429,9 +429,10 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
       Boolean(statusState.remoteName) &&
       !upToDate
     const showRelease = Boolean(activeRepoInfo?.hasPluginToml)
-    const nextReleaseVersion = showRelease
-      ? bumpPatchVersion(activeRepoInfo.pluginVersion || activeRepoInfo.projectVersion)
+    const currentReleaseVersion = showRelease
+      ? (activeRepoInfo.pluginVersion || activeRepoInfo.projectVersion)
       : ""
+    const hasValidReleaseVersion = showRelease && isSemverVersion(currentReleaseVersion)
     const hasChangesSinceTag = showRelease
       ? (!activeRepoInfo.latestTag || activeRepoInfo.commitsSinceTag === null || activeRepoInfo.commitsSinceTag > 0 || totalChanges > 0)
       : false
@@ -442,7 +443,7 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
       !statusState.detached &&
       Boolean(statusState.branch) &&
       Boolean(statusState.remoteName) &&
-      Boolean(nextReleaseVersion) &&
+      hasValidReleaseVersion &&
       hasChangesSinceTag
     const releaseHelp = conflictsCount > 0
       ? "Resolve conflicts before releasing"
@@ -452,11 +453,11 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
           ? "Cannot release from a detached HEAD"
           : !statusState.remoteName
             ? "No Git remote configured"
-            : !nextReleaseVersion
-              ? "Could not compute next patch version"
+            : !hasValidReleaseVersion
+              ? "Could not determine a valid SemVer version"
               : !hasChangesSinceTag
                 ? `No changes since ${activeRepoInfo.latestTag}`
-                : `Send release prompt for v${nextReleaseVersion} (bump, commit, push, CI, release, update)`
+                : `Send release prompt for ${formatVersionLabel(currentReleaseVersion)} (SemVer, changelog, tag, release, update; no extra confirmation)`
     const pushLabel = isSendingPush
       ? "Sending…"
       : aheadCount > 0

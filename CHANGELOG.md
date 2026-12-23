@@ -1,0 +1,36 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [1.4.4] - 2026-12-23
+
+### Changed
+- The **Release** button prompt now follows the app-versioning flow: determines the appropriate SemVer bump from changes since the latest tag, creates or updates `CHANGELOG.md`, uses annotated tags, and proceeds without asking for further confirmation after the button is pressed.
+- Release button validation now checks that the current version is valid SemVer, with updated help text.
+
+## [1.4.3] - 2026-12-23
+
+### Added
+- Top-level **Git | GitHub** page switcher with section tabs per page: **Git** (`Code | Git Log | Status | Branches`) and **GitHub** (`Issues | PR | Actions | Releases`).
+- Each page remembers its last active section when switching between Git and GitHub.
+
+## [1.4.2] - 2026-12-23
+
+### Added
+- **Code** tab for browsing local repository files from the Git root, with folder navigation, search filtering, breadcrumbs, file previews with line numbers, binary detection, and truncation notices.
+
+## [1.4.1] - 2026-12-23
+
+### Fixed
+- **Commit** now includes only Staged and tracked Changes; untracked files are excluded unless explicitly staged.
+- The commit prompt no longer stages untracked files automatically.
+
+## [1.4.0] - 2026-12-23
+
+### Added
+- **Undo commit** button in **Status** (`git reset --soft HEAD~1`) with confirmation and warnings for already-pushed commits.
