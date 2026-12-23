@@ -236,8 +236,8 @@ function createStatusRenderers(ctx) {
                 : `Send release prompt for ${formatVersionLabel(currentReleaseVersion)} (SemVer, changelog, tag, release, update; no extra confirmation)`
     const pushLabel = isSendingPush
       ? "Sending…"
-      : pushRemoteName
-        ? (aheadCount > 0 ? `Push ↑${aheadCount} → ${pushRemoteName}` : `Push → ${pushRemoteName}`)
+      : aheadCount > 0
+        ? `Push ${aheadCount}`
         : "Push"
     const pushHelp = conflictsCount > 0
       ? "Resolve conflicts before pushing"

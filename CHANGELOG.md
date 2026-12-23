@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-23
+
+### Changed
+- The **Push** button label is simplified to `Push` / `Push N` (without arrow), and the target remote remains available in the tooltip and push prompt.
+
 ## [1.9.0] - 2026-12-23
 
 ### Added
