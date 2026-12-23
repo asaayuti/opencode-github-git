@@ -403,11 +403,17 @@ function createCoreServices(ctx, services) {
       session = Sessions?.Routed?.()
     } catch {}
     if (session?.id && Server?.RequestAsync) {
+      const busyMessages = {
+        commit: "Sending commit prompt…",
+        push: "Sending push prompt…",
+        release: "Sending release prompt…",
+        init: "Sending git init prompt…",
+      }
       store.gitAction = {
         busy: true,
         kind,
         error: null,
-        message: kind === "push" ? "Sending push prompt…" : "Sending commit prompt…",
+        message: busyMessages[kind] || "Sending prompt…",
       }
       changed.Fire()
       task.spawn(async () => {

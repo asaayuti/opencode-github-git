@@ -96,6 +96,7 @@ function createDataServices(deps) {
     undoLastCommit: services.undoLastCommit,
     commitChanges: services.commitChanges,
     pushChanges: services.pushChanges,
+    initRepository: services.initRepository,
     releasePlugin: services.releasePlugin,
     openProjectInEditor: services.openProjectInEditor,
   }

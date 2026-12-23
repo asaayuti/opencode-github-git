@@ -1377,11 +1377,17 @@
             session = Sessions?.Routed?.()
           } catch {}
           if (session?.id && Server?.RequestAsync) {
+            const busyMessages = {
+              commit: "Sending commit prompt…",
+              push: "Sending push prompt…",
+              release: "Sending release prompt…",
+              init: "Sending git init prompt…",
+            }
             store.gitAction = {
               busy: true,
               kind,
               error: null,
-              message: kind === "push" ? "Sending push prompt…" : "Sending commit prompt…",
+              message: busyMessages[kind] || "Sending prompt…",
             }
             changed.Fire()
             task.spawn(async () => {
@@ -2325,6 +2331,18 @@
           })
         }
 
+        function initRepository() {
+          if (store.gitAction?.busy) return
+          const dir = store.activeDir || resolveDirectory()
+          if (!dir) {
+            store.gitAction = { busy: false, kind: null, error: "Open a workspace folder first.", message: null }
+            changed.Fire()
+            return
+          }
+          const prompt = `In ${dir}, initialize a Git repository (git init) and report the result clearly.`
+          sendPromptToSession(prompt, "init", "Git init prompt sent to session.")
+        }
+
         function releasePlugin() {
           if (store.gitAction?.busy) return
           const statusState = store.statusState
@@ -2387,7 +2405,7 @@
           sendPromptToSession(prompt, "release", "Release prompt sent to session.")
         }
 
-        return { runGitAction, stageEntry, unstageEntry, stageAll, unstageAll, commitChanges, pushChanges, discardEntry, discardAll, undoLastCommit, releasePlugin }
+        return { runGitAction, stageEntry, unstageEntry, stageAll, unstageAll, commitChanges, pushChanges, discardEntry, discardAll, undoLastCommit, initRepository, releasePlugin }
       }
 
       module.exports = {
@@ -4286,6 +4304,7 @@
           undoLastCommit: services.undoLastCommit,
           commitChanges: services.commitChanges,
           pushChanges: services.pushChanges,
+          initRepository: services.initRepository,
           releasePlugin: services.releasePlugin,
           openProjectInEditor: services.openProjectInEditor,
         }
@@ -6573,6 +6592,58 @@
           changed.Fire()
         }
 
+        function isNotGitRepositoryError(message) {
+          return /not a git repository/i.test(String(message || ""))
+        }
+
+        function renderGitInitPrompt(view) {
+          const busy = Boolean(store.gitAction?.busy)
+          const isSendingInit = busy && store.gitAction?.kind === "init"
+          return ui.col({ key: "git-init-prompt", gap: 4, px: 10, pb: 10 }, [
+            ui.button({
+              key: "git-init",
+              text: isSendingInit ? "Sending…" : "Git init",
+              icon: "plus",
+              size: "small",
+              variant: "neutral",
+              loading: isSendingInit,
+              disabled: busy,
+              help: "Send a git init prompt to the active session",
+              onPress: view.Handler(services.initRepository),
+            }),
+            ...(store.gitAction?.error
+              ? [ui.text(store.gitAction.error, { key: "git-init-error", size: 11, color: "#f85149", wrap: true })]
+              : []),
+            ...(store.gitAction?.message
+              ? [
+                  ui.text(store.gitAction.message, {
+                    key: "git-init-message",
+                    size: 11,
+                    color: busy ? "text-weak" : "#3fb950",
+                    wrap: true,
+                  }),
+                ]
+              : []),
+          ])
+        }
+
+        function renderTabError(view, title, errorState) {
+          if (isNotGitRepositoryError(errorState?.message)) {
+            return [
+              ui.text("Not a Git repository yet.", { px: 10, pt: 10, weight: "medium" }),
+              ui.text(
+                "Initialize Git in this workspace to use Git status, log, branches, and code views.",
+                { px: 10, pb: 6, color: "text-weak", wrap: true },
+              ),
+              renderGitInitPrompt(view),
+            ]
+          }
+          return [
+            ui.text(title, { px: 10, pt: 10 }),
+            ui.text(errorState?.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
+          ]
+        }
+
         function renderPanel(view) {
           const { state, issueState, statusState, stashState, gitState, branchesState, actionsState, releasesState, activeSection } = store
           const codeState = store.codeState
@@ -6698,10 +6769,7 @@
             } else if (codeState.status === "idle" || codeState.status === "loading") {
               content = [ui.text("Loading repository files…", { px: 10, py: 10 })]
             } else if (codeState.status === "error") {
-              content = [
-                ui.text("Could not load repository files.", { px: 10, pt: 10 }),
-                ui.text(codeState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
-              ]
+              content = renderTabError(view, "Could not load repository files.", codeState)
             } else if (codeReady) {
               content = codeFileState?.path
                 ? renderCodeFile(view)
@@ -6714,10 +6782,7 @@
               } else if (stashState.status === "idle" || stashState.status === "loading") {
                 content = [ui.text("Loading stashes…", { px: 10, py: 10 })]
               } else if (stashState.status === "error") {
-                content = [
-                  ui.text("Could not load Git stash.", { px: 10, pt: 10 }),
-                  ui.text(stashState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
-                ]
+                content = renderTabError(view, "Could not load Git stash.", stashState)
               } else if (stashReady) {
                 content = renderStashRows(view, filteredStashes)
               }
@@ -6726,10 +6791,7 @@
             } else if (statusState.status === "idle" || statusState.status === "loading") {
               content = [ui.text("Loading Git status…", { px: 10, py: 10 })]
             } else if (statusState.status === "error") {
-              content = [
-                ui.text("Could not load Git status.", { px: 10, pt: 10 }),
-                ui.text(statusState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
-              ]
+              content = renderTabError(view, "Could not load Git status.", statusState)
             } else if (statusReady) {
               content = renderStatusRows(view, filteredStatus)
             }
@@ -6739,10 +6801,7 @@
             } else if (gitState.status === "idle" || gitState.status === "loading") {
               content = [ui.text("Loading Git log…", { px: 10, py: 10 })]
             } else if (gitState.status === "error") {
-              content = [
-                ui.text("Could not load Git log.", { px: 10, pt: 10 }),
-                ui.text(gitState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
-              ]
+              content = renderTabError(view, "Could not load Git log.", gitState)
             } else if (gitState.status === "ready") {
               const rows = store.gitScope === "local" ? localCommits : remoteCommits
               content = renderCommitRows(view, rows)
@@ -6785,10 +6844,7 @@
             } else if (branchesState.status === "idle" || branchesState.status === "loading") {
               content = [ui.text("Loading branches…", { px: 10, py: 10 })]
             } else if (branchesState.status === "error") {
-              content = [
-                ui.text("Could not load Git branches.", { px: 10, pt: 10 }),
-                ui.text(branchesState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
-              ]
+              content = renderTabError(view, "Could not load Git branches.", branchesState)
             } else if (branchesReady) {
               const rows = branchBuckets[store.branchesScope] || branchBuckets.all
               content = renderBranchRows(view, rows)

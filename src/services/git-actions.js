@@ -397,6 +397,18 @@ function createGitActionServices(ctx, services) {
     })
   }
 
+  function initRepository() {
+    if (store.gitAction?.busy) return
+    const dir = store.activeDir || resolveDirectory()
+    if (!dir) {
+      store.gitAction = { busy: false, kind: null, error: "Open a workspace folder first.", message: null }
+      changed.Fire()
+      return
+    }
+    const prompt = `In ${dir}, initialize a Git repository (git init) and report the result clearly.`
+    sendPromptToSession(prompt, "init", "Git init prompt sent to session.")
+  }
+
   function releasePlugin() {
     if (store.gitAction?.busy) return
     const statusState = store.statusState
@@ -459,7 +471,7 @@ function createGitActionServices(ctx, services) {
     sendPromptToSession(prompt, "release", "Release prompt sent to session.")
   }
 
-  return { runGitAction, stageEntry, unstageEntry, stageAll, unstageAll, commitChanges, pushChanges, discardEntry, discardAll, undoLastCommit, releasePlugin }
+  return { runGitAction, stageEntry, unstageEntry, stageAll, unstageAll, commitChanges, pushChanges, discardEntry, discardAll, undoLastCommit, initRepository, releasePlugin }
 }
 
 module.exports = {
