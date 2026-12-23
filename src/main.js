@@ -9,6 +9,7 @@ const {
   createEmptyReleasesState,
   createEmptyBranchesState,
   createEmptyStashState,
+  createEmptyCodeState,
 } = require("./utils")
 const { createDataServices } = require("./services")
 const { createGitWatcher } = require("./watchers")
@@ -46,6 +47,8 @@ module.exports = plugin.defineWindow((ctx) => {
     issueState: { status: "idle" },
     statusState: createEmptyStatusState(""),
     stashState: createEmptyStashState(""),
+    codeState: createEmptyCodeState(""),
+    codeFileState: { path: null, status: "idle" },
     gitState: createEmptyGitState(""),
     branchesState: createEmptyBranchesState(""),
     actionsState: createEmptyActionsState(""),
@@ -137,6 +140,8 @@ module.exports = plugin.defineWindow((ctx) => {
     store.branchesState = createEmptyBranchesState(nextDir)
     store.statusState = createEmptyStatusState(nextDir)
     store.stashState = createEmptyStashState(nextDir)
+    store.codeState = createEmptyCodeState(nextDir)
+    store.codeFileState = { path: null, status: "idle" }
     store.actionsState = createEmptyActionsState(nextDir)
     store.releasesState = createEmptyReleasesState(nextDir)
     store.repoInfo = createEmptyRepoInfo(nextDir)
@@ -159,6 +164,9 @@ module.exports = plugin.defineWindow((ctx) => {
       store.visible = PAGE_SIZE
       task.spawn(() => services.refreshStatus(nextDir))
       task.spawn(() => services.refreshStash(nextDir))
+    } else if (store.activeSection === "code") {
+      store.visible = PAGE_SIZE
+      task.spawn(() => services.refreshCode(nextDir))
     } else if (store.activeSection === "actions") {
       store.visible = PAGE_SIZE
       task.spawn(() => services.refreshActions(nextDir))
@@ -200,6 +208,11 @@ module.exports = plugin.defineWindow((ctx) => {
         if (asyncSpawn) task.spawn(() => services.refreshBranches(store.activeDir))
         else services.refreshBranches(store.activeDir)
       }
+    } else if (store.activeSection === "code") {
+      if (store.codeState.status === "idle") {
+        if (asyncSpawn) task.spawn(() => services.refreshCode(store.activeDir))
+        else services.refreshCode(store.activeDir)
+      }
     } else if (store.activeSection === "actions") {
       if (store.actionsState.status === "idle") {
         actionsWillLoadRepoInfo = true
@@ -235,7 +248,7 @@ module.exports = plugin.defineWindow((ctx) => {
   ctx.AddPanel({
     id: "main",
     title: "GitHub & Git",
-    description: "Your authored GitHub PRs and issues, GitHub Actions runs, Releases, git branches, git status, and local/remote git log",
+    description: "Repository code browser, local/remote git log, git status, branches, and your authored GitHub PRs, issues, Actions runs, and Releases",
     icon: "github",
     onFocus: (props) => {
       syncDirectory(props?.directory)

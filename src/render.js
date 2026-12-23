@@ -1276,8 +1276,208 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
     return rows
   }
 
+  function clearCodeSearch() {
+    try {
+      search.SetText?.("")
+    } catch {}
+  }
+
+  function renderCodeNavBar(view) {
+    const codeState = store.codeState
+    const filePath = store.codeFileState?.path || ""
+    const isReady = codeState.status === "ready"
+    const currentPath = filePath || codeState.currentPath || ""
+    const parts = currentPath.split("/").filter(Boolean)
+    const repoName = shortDirName(codeState.repoRoot || store.activeDir) || "root"
+    const canGoBack = Boolean(filePath || codeState.currentPath)
+    const crumbs = [
+      ui.button({
+        key: "code-crumb-root",
+        text: repoName,
+        label: `Open repository root ${repoName}`,
+        help: codeState.repoRoot || "Repository root",
+        size: "small",
+        variant: currentPath ? "ghost" : "neutral",
+        disabled: !isReady || !canGoBack,
+        onPress: view.Handler(() => {
+          clearCodeSearch()
+          services.openCodeDir("")
+        }),
+      }),
+    ]
+    parts.forEach((part, index) => {
+      const subPath = parts.slice(0, index + 1).join("/")
+      const isFile = Boolean(filePath) && index === parts.length - 1
+      crumbs.push(ui.text("/", { size: 12, color: "text-weak", noWrap: true }))
+      if (isFile) {
+        crumbs.push(ui.text(part, {
+          size: 12,
+          weight: "semibold",
+          noWrap: true,
+          selectable: true,
+          help: subPath,
+        }))
+      } else {
+        const isCurrent = !filePath && index === parts.length - 1
+        crumbs.push(ui.button({
+          key: `code-crumb-${index}-${subPath}`,
+          text: part,
+          label: `Open folder ${subPath}`,
+          help: subPath,
+          size: "small",
+          variant: isCurrent ? "neutral" : "ghost",
+          minW: 0,
+          disabled: !isReady,
+          onPress: view.Handler(() => {
+            clearCodeSearch()
+            services.openCodeDir(subPath)
+          }),
+        }))
+      }
+    })
+    return ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1", wrap: true }, [
+      ui.button({
+        key: "code-back",
+        text: "Back",
+        icon: "chevron-left",
+        size: "small",
+        variant: "ghost",
+        disabled: !isReady || !canGoBack,
+        help: filePath ? "Back to folder" : "Go to parent folder",
+        onPress: view.Handler(() => {
+          clearCodeSearch()
+          services.goCodeBack()
+        }),
+      }),
+      ...crumbs,
+      ...(codeState.branch
+        ? [
+            ui.spacer({ grow: 1 }),
+            ui.icon("branch", { size: 13, color: "text-weak" }),
+            ui.text(codeState.branch, {
+              size: 11,
+              mono: true,
+              color: "text-weak",
+              noWrap: true,
+              help: "Current Git branch",
+            }),
+          ]
+        : []),
+    ])
+  }
+
+  function renderCodeRows(view, entries) {
+    if (entries.length === 0) {
+      const hasQuery = Boolean(search.Text().trim())
+      return [ui.text(hasQuery ? "No matching files or folders." : "This folder is empty.", {
+        px: 10,
+        py: 10,
+        color: "text-weak",
+      })]
+    }
+    const rows = entries.slice(0, store.visible).map((entry) => {
+      const isDir = entry.type === "dir"
+      return ui.frame({
+        key: entry.key,
+        px: 10,
+        py: 6,
+        border: "border-weak",
+        borderSides: [1, 0, 0, 0],
+      }, [
+        ui.row({ gap: 6, align: "center" }, [
+          ui.icon(isDir ? "folder" : "file", { size: 14, color: "text-weak" }),
+          ui.button({
+            key: `code-entry-${entry.key}`,
+            text: entry.name,
+            label: `${isDir ? "Folder" : "File"}: ${entry.path}`,
+            help: isDir ? `Open folder ${entry.path}` : `Open file ${entry.path}`,
+            minW: 0,
+            variant: "ghost",
+            onPress: view.Handler(() => {
+              clearCodeSearch()
+              if (isDir) services.openCodeDir(entry.path)
+              else services.openCodeFile(entry.path)
+            }),
+          }),
+        ]),
+      ])
+    })
+    if (store.visible < entries.length) {
+      rows.push(ui.button({
+        key: "show-more-code",
+        text: "Show more",
+        onPress: view.Handler(() => {
+          store.visible += PAGE_SIZE
+          changed.Fire()
+        }),
+      }))
+    }
+    return rows
+  }
+
+  function renderCodeFile(view) {
+    const fileState = store.codeFileState
+    if (!fileState?.path) return []
+    if (fileState.status === "loading" || fileState.status === "idle") {
+      return [ui.text("Loading file…", { px: 10, py: 10 })]
+    }
+    if (fileState.status === "error") {
+      return [
+        ui.text(`Could not open ${fileState.path}.`, { px: 10, pt: 10 }),
+        ui.text(fileState.message, { px: 10, pb: 10, color: "#f85149", wrap: true }),
+      ]
+    }
+    const metaParts = [fileState.path]
+    if (fileState.binary) metaParts.push("Binary")
+    else if (fileState.lineCount > 0) metaParts.push(`${fileState.lineCount} ${fileState.lineCount === 1 ? "line" : "lines"}`)
+    else metaParts.push("Empty file")
+    return [
+      ui.frame({
+        key: `code-file-${fileState.path}`,
+        w: "full",
+        gap: 6,
+        px: 10,
+        py: 8,
+      }, [
+        ui.row({ gap: 6, align: "center", wrap: true }, [
+          ui.icon("file", { size: 14, color: "text-weak" }),
+          ui.text(metaParts.join(" · "), {
+            size: 12,
+            mono: true,
+            color: "text-weak",
+            wrap: true,
+          }),
+        ]),
+        ...(fileState.binary
+          ? [ui.text("Binary file — preview not available.", { size: 12, color: "text-weak", wrap: true })]
+          : fileState.lines.length === 0
+            ? [ui.text("Empty file.", { size: 12, color: "text-weak" })]
+            : [
+                ui.col({ w: "full", scrollX: true, shrink: true, minW: 0 }, [
+                  ui.col({ gap: 1 }, fileState.lines.map((line, index) => {
+                    const lineNo = String(index + 1).padStart(4, " ")
+                    return ui.text(`${lineNo}  ${line || " "}`, {
+                      key: `code-line-${index}`,
+                      size: 11,
+                      mono: true,
+                      noWrap: true,
+                      selectable: true,
+                    })
+                  })),
+                ]),
+                ...(fileState.truncated
+                  ? [ui.text("… File preview truncated.", { pt: 4, size: 11, color: "text-weak" })]
+                  : []),
+              ]),
+      ]),
+    ]
+  }
+
   function renderPanel(view) {
     const { state, issueState, statusState, stashState, gitState, branchesState, actionsState, releasesState, activeSection } = store
+    const codeState = store.codeState
+    const codeFileState = store.codeFileState
+    const isCodeTab = activeSection === "code"
     const isGitTab = activeSection === "git"
     const isBranchesTab = activeSection === "branches"
     const isStatusTab = activeSection === "status"
@@ -1379,9 +1579,32 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
     )
     const localCommits = gitState.status === "ready" ? matchingCommits("local") : []
     const remoteCommits = gitState.status === "ready" ? matchingCommits("remote") : []
+    const codeReady = codeState.status === "ready"
+    const matchingCodeEntries = codeReady
+      ? (codeState.entries || []).filter((entry) =>
+          `${entry.name} ${entry.path} ${entry.type}`.toLowerCase().includes(query),
+        )
+      : []
+    const codeGithubUrl = codeState.githubRepoUrl ||
+      (store.repoInfo?.directory === store.activeDir ? store.repoInfo?.githubRepoUrl : null)
 
     let content = [ui.text("Loading pull requests…", { px: 10, py: 10 })]
-    if (isStatusTab) {
+    if (isCodeTab) {
+      if (codeState.status === "no-workspace") {
+        content = [ui.text("Open a workspace folder to browse repository files.", { px: 10, py: 10, color: "text-weak" })]
+      } else if (codeState.status === "idle" || codeState.status === "loading") {
+        content = [ui.text("Loading repository files…", { px: 10, py: 10 })]
+      } else if (codeState.status === "error") {
+        content = [
+          ui.text("Could not load repository files.", { px: 10, pt: 10 }),
+          ui.text(codeState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
+        ]
+      } else if (codeReady) {
+        content = codeFileState?.path
+          ? renderCodeFile(view)
+          : renderCodeRows(view, matchingCodeEntries)
+      }
+    } else if (isStatusTab) {
       if (isStashScope) {
         if (stashState.status === "no-workspace") {
           content = [ui.text("Open a workspace folder to view its Git stash.", { px: 10, py: 10, color: "text-weak" })]
@@ -1498,55 +1721,66 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
       }
     }
 
-    const isRefreshing = isStatusTab
-      ? (isStashScope ? stashState.status === "loading" : statusState.status === "loading")
-      : isGitTab
-        ? gitState.status === "loading"
-        : isBranchesTab
-          ? branchesState.status === "loading"
-          : isActionsTab
-            ? actionsState.status === "loading"
-            : isReleasesTab
-              ? releasesState.status === "loading"
-              : isIssuesTab
-                ? issueState.status === "loading"
-                : state.status === "loading"
-    const headerTitle = isStatusTab
-      ? "Git status"
-      : isGitTab
-        ? "Git log"
-        : isBranchesTab
-          ? "Branches"
-          : isActionsTab
-            ? "GitHub Actions"
-            : isReleasesTab
-              ? "Releases"
-              : isIssuesTab
-                ? "Authored issues"
-                : "Authored by me"
-    const headerGithubUrl = isStatusTab && statusState.githubRepoUrl
-      ? statusState.githubRepoUrl
-      : isGitTab && gitState.githubRepoUrl
-        ? gitState.githubRepoUrl
-        : isBranchesTab && branchesState.githubRepoUrl
-          ? branchesState.githubRepoUrl
-          : isActionsTab && actionsState.githubRepoUrl
-            ? `${actionsState.githubRepoUrl}/actions`
-            : isReleasesTab && releasesState.githubRepoUrl
-              ? `${releasesState.githubRepoUrl}/releases`
-              : isIssuesTab
-                ? ISSUES_SEARCH_URL
-                : SEARCH_URL
-    const headerGithubLabel = (isStatusTab && statusState.githubRepoUrl) || (isGitTab && gitState.githubRepoUrl) || (isBranchesTab && branchesState.githubRepoUrl)
+    const isRefreshing = isCodeTab
+      ? codeState.status === "loading"
+      : isStatusTab
+        ? (isStashScope ? stashState.status === "loading" : statusState.status === "loading")
+        : isGitTab
+          ? gitState.status === "loading"
+          : isBranchesTab
+            ? branchesState.status === "loading"
+            : isActionsTab
+              ? actionsState.status === "loading"
+              : isReleasesTab
+                ? releasesState.status === "loading"
+                : isIssuesTab
+                  ? issueState.status === "loading"
+                  : state.status === "loading"
+    const headerTitle = isCodeTab
+      ? "Code"
+      : isStatusTab
+        ? "Git status"
+        : isGitTab
+          ? "Git log"
+          : isBranchesTab
+            ? "Branches"
+            : isActionsTab
+              ? "GitHub Actions"
+              : isReleasesTab
+                ? "Releases"
+                : isIssuesTab
+                  ? "Authored issues"
+                  : "Authored by me"
+    const headerGithubUrl = isCodeTab
+      ? (codeGithubUrl || "")
+      : isStatusTab && statusState.githubRepoUrl
+        ? statusState.githubRepoUrl
+        : isGitTab && gitState.githubRepoUrl
+          ? gitState.githubRepoUrl
+          : isBranchesTab && branchesState.githubRepoUrl
+            ? branchesState.githubRepoUrl
+            : isActionsTab && actionsState.githubRepoUrl
+              ? `${actionsState.githubRepoUrl}/actions`
+              : isReleasesTab && releasesState.githubRepoUrl
+                ? `${releasesState.githubRepoUrl}/releases`
+                : isIssuesTab
+                  ? ISSUES_SEARCH_URL
+                  : SEARCH_URL
+    const headerGithubLabel = isCodeTab
       ? "View repository on GitHub"
-      : isActionsTab && actionsState.githubRepoUrl
-        ? "View Actions on GitHub"
-        : isReleasesTab && releasesState.githubRepoUrl
-          ? "View Releases on GitHub"
-          : isIssuesTab
-            ? "View authored issues on GitHub"
-            : "View authored PRs on GitHub"
+      : (isStatusTab && statusState.githubRepoUrl) || (isGitTab && gitState.githubRepoUrl) || (isBranchesTab && branchesState.githubRepoUrl)
+        ? "View repository on GitHub"
+        : isActionsTab && actionsState.githubRepoUrl
+          ? "View Actions on GitHub"
+          : isReleasesTab && releasesState.githubRepoUrl
+            ? "View Releases on GitHub"
+            : isIssuesTab
+              ? "View authored issues on GitHub"
+              : "View authored PRs on GitHub"
     const rawFooterRepoUrl =
+      (isCodeTab && codeState.status === "ready" && codeState.directory === store.activeDir
+        ? codeState.githubRepoUrl
+        : null) ||
       (isStatusTab && statusState.status === "ready" && statusState.directory === store.activeDir
         ? statusState.githubRepoUrl
         : null) ||
@@ -1574,45 +1808,51 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
     const footerProjectVersionHelp = activeRepoInfo?.projectVersion
       ? `Project version from ${activeRepoInfo.projectVersionSource || "project"}: ${activeRepoInfo.projectVersion}`
       : ""
-    const showLimitNote = isStatusTab
-      ? (isStashScope && stashReady && Boolean(stashState.limited))
-      : isGitTab
-        ? gitState.status === "ready" && gitState.limited?.[store.gitScope]
-        : isBranchesTab
-          ? branchesReady && Boolean(branchesState.limited)
-          : isActionsTab
-            ? actionsReady && Boolean(actionsState.limited)
-            : isReleasesTab
-              ? releasesReady && Boolean(releasesState.limited)
-              : isIssuesTab
-                ? Boolean(issueState.limited)
-                : Boolean(state.limited)
-    const searchLabel = isStatusTab
-      ? (isStashScope ? "Filter stashes" : "Filter changed files")
-      : isGitTab
-        ? "Filter commits"
-        : isBranchesTab
-          ? "Filter branches"
-          : isActionsTab
-            ? "Filter workflow runs"
-            : isReleasesTab
-              ? "Filter releases"
-              : isIssuesTab
-                ? "Filter issues"
-                : "Filter pull requests"
-    const searchPlaceholder = isStatusTab
-      ? (isStashScope ? "Filter by ref, message, or hash" : "Filter by path or status (e.g. modified, staged, untracked)")
-      : isGitTab
-        ? "Filter by message, hash, author, or ref"
-        : isBranchesTab
-          ? "Filter by branch name, upstream, hash, or subject"
-          : isActionsTab
-            ? "Filter by workflow, title, branch, event, sha, or status"
-            : isReleasesTab
-              ? "Filter by tag, name, latest, draft, or prerelease"
-              : isIssuesTab
-                ? "Filter by title, repository, #number, author, or label"
-                : "Filter by title, repository, #number, or draft"
+    const showLimitNote = isCodeTab
+      ? false
+      : isStatusTab
+        ? (isStashScope && stashReady && Boolean(stashState.limited))
+        : isGitTab
+          ? gitState.status === "ready" && gitState.limited?.[store.gitScope]
+          : isBranchesTab
+            ? branchesReady && Boolean(branchesState.limited)
+            : isActionsTab
+              ? actionsReady && Boolean(actionsState.limited)
+              : isReleasesTab
+                ? releasesReady && Boolean(releasesState.limited)
+                : isIssuesTab
+                  ? Boolean(issueState.limited)
+                  : Boolean(state.limited)
+    const searchLabel = isCodeTab
+      ? "Filter files"
+      : isStatusTab
+        ? (isStashScope ? "Filter stashes" : "Filter changed files")
+        : isGitTab
+          ? "Filter commits"
+          : isBranchesTab
+            ? "Filter branches"
+            : isActionsTab
+              ? "Filter workflow runs"
+              : isReleasesTab
+                ? "Filter releases"
+                : isIssuesTab
+                  ? "Filter issues"
+                  : "Filter pull requests"
+    const searchPlaceholder = isCodeTab
+      ? "Filter by file or folder name"
+      : isStatusTab
+        ? (isStashScope ? "Filter by ref, message, or hash" : "Filter by path or status (e.g. modified, staged, untracked)")
+        : isGitTab
+          ? "Filter by message, hash, author, or ref"
+          : isBranchesTab
+            ? "Filter by branch name, upstream, hash, or subject"
+            : isActionsTab
+              ? "Filter by workflow, title, branch, event, sha, or status"
+              : isReleasesTab
+                ? "Filter by tag, name, latest, draft, or prerelease"
+                : isIssuesTab
+                  ? "Filter by title, repository, #number, author, or label"
+                  : "Filter by title, repository, #number, or draft"
 
     const hasConflicts = Boolean(statusState.groups?.conflicts?.length) || store.statusScope === "conflicts"
     const visibleStatusScopes = STATUS_SCOPES.filter(({ id }) => id !== "conflicts" || hasConflicts)
@@ -1625,8 +1865,10 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
       ? rawDiscardableTotal + (statusState.groups?.conflicts?.length || 0)
       : 0
     const gitActionBusy = Boolean(store.gitAction?.busy)
-    const subTabRow = isStatusTab
-      ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1", wrap: true }, [
+    const subTabRow = isCodeTab
+      ? renderCodeNavBar(view)
+      : isStatusTab
+        ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1", wrap: true }, [
           ...visibleStatusScopes.map(({ id, label }) => {
             const isStashItem = id === "stash"
             const count = isStashItem
@@ -1859,19 +2101,21 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
         borderWidth: 1,
         radius: 8,
       }, SECTIONS.map(({ id, label }) => {
-        const count = id === "prs"
-          ? (tabs ? openRows.length + closedRows.length : null)
-          : id === "issues"
-            ? (issueTabs ? openIssueRows.length + closedIssueRows.length : null)
-            : id === "status"
-              ? (statusReady ? statusTotalCount : null)
-              : id === "actions"
-                ? (actionsReady ? matchingActions.length : null)
-                : id === "releases"
-                  ? (releasesReady ? matchingReleases.length : null)
-                  : id === "branches"
-                    ? (branchesReady ? branchBuckets.all.length : null)
-                    : (gitState.status === "ready" ? (store.gitScope === "local" ? localCommits.length : remoteCommits.length) : null)
+        const count = id === "code"
+          ? (codeReady ? matchingCodeEntries.length : null)
+          : id === "prs"
+            ? (tabs ? openRows.length + closedRows.length : null)
+            : id === "issues"
+              ? (issueTabs ? openIssueRows.length + closedIssueRows.length : null)
+              : id === "status"
+                ? (statusReady ? statusTotalCount : null)
+                : id === "actions"
+                  ? (actionsReady ? matchingActions.length : null)
+                  : id === "releases"
+                    ? (releasesReady ? matchingReleases.length : null)
+                    : id === "branches"
+                      ? (branchesReady ? branchBuckets.all.length : null)
+                      : (gitState.status === "ready" ? (store.gitScope === "local" ? localCommits.length : remoteCommits.length) : null)
         return ui.button({
           key: `section-${id}`,
           text: count !== null ? `${label}  ${count}` : label,
@@ -1883,7 +2127,14 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
             store.activeSection = id
             store.visible = PAGE_SIZE
             onSectionChange?.()
-            if (id === "status") {
+            if (id === "code") {
+              const dir = resolveDirectory()
+              if (dir !== store.activeDir || store.codeState.status === "idle") {
+                services.refreshCode(dir)
+                return
+              }
+              services.refreshCode(dir, { silent: true })
+            } else if (id === "status") {
               const dir = resolveDirectory()
               if (dir !== store.activeDir || store.statusState.status === "idle") {
                 services.refreshStatus(dir)
@@ -1926,15 +2177,19 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
           }),
         })
       })),
-      ui.field({
-        key: "search",
-        editor: search,
-        w: "full",
-        label: searchLabel,
-        placeholder: searchPlaceholder,
-        icon: "magnifying-glass",
-        clearable: query !== "",
-      }),
+      ...(isCodeTab && codeFileState?.path
+        ? []
+        : [
+            ui.field({
+              key: "search",
+              editor: search,
+              w: "full",
+              label: searchLabel,
+              placeholder: searchPlaceholder,
+              icon: "magnifying-glass",
+              clearable: query !== "",
+            }),
+          ]),
       ui.frame({ w: "full", grow: 1, minH: 0, border: "border-weak", borderWidth: 1 }, [
         subTabRow,
         ...(isStatusTab ? renderStatusMeta() : []),
@@ -1944,19 +2199,21 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
         ...(isBranchesTab ? renderCreateBranchBar(view) : []),
         ...(isGitTab ? renderGitMeta() : []),
         ui.col({
-          key: isStatusTab
-            ? `status-${store.statusScope}-${statusState.directory}`
-            : isGitTab
-              ? `git-${store.gitScope}-${gitState.directory}`
-              : isBranchesTab
-                ? `branches-${store.branchesScope}-${branchesState.directory}`
-                : isActionsTab
-                  ? `actions-${store.actionsScope}-${actionsState.directory}`
-                  : isReleasesTab
-                    ? `releases-${store.releasesScope}-${releasesState.directory}`
-                    : isIssuesTab
-                      ? `issues-${store.issueScope}`
-                      : store.selectedTab,
+          key: isCodeTab
+            ? `code-${codeState.directory}-${codeState.currentPath}-${codeFileState?.path || "dir"}`
+            : isStatusTab
+              ? `status-${store.statusScope}-${statusState.directory}`
+              : isGitTab
+                ? `git-${store.gitScope}-${gitState.directory}`
+                : isBranchesTab
+                  ? `branches-${store.branchesScope}-${branchesState.directory}`
+                  : isActionsTab
+                    ? `actions-${store.actionsScope}-${actionsState.directory}`
+                    : isReleasesTab
+                      ? `releases-${store.releasesScope}-${releasesState.directory}`
+                      : isIssuesTab
+                        ? `issues-${store.issueScope}`
+                        : store.selectedTab,
           w: "full",
           grow: 1,
           minH: 0,
@@ -2057,7 +2314,7 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
           }),
         ]),
         ui.text(
-          "Inspect local and remote Git logs, manage branches (switch, create, delete) and workspace status (inline diffs, stage/unstage, discard, and commit/push/release prompts), and browse authored Issues, PRs (including Draft PRs), GitHub Actions runs, and Releases in one OpenCode Desktop panel.",
+          "Browse repository files, inspect local and remote Git logs, manage branches (switch, create, delete) and workspace status (inline diffs, stage/unstage, discard, and commit/push/release prompts), and browse authored Issues, PRs (including Draft PRs), GitHub Actions runs, and Releases in one OpenCode Desktop panel.",
           { size: 13, color: "text-weak", wrap: true },
         ),
         ui.text("Plugin ID: opencode-github-git · License: MIT", {

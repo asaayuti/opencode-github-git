@@ -6,7 +6,7 @@
 [![CI](https://github.com/asaayuti/opencode-github-git/actions/workflows/ci.yml/badge.svg)](https://github.com/asaayuti/opencode-github-git/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/asaayuti/opencode-github-git)](LICENSE)
 
-An **OpenCode Desktop** plugin for viewing local and remote Git logs, managing branches (switch, create, delete) and workspace status (inline diff previews, stage/unstage, discard, and AI-driven commit/push/release prompts), and browsing Issues, Pull Requests, GitHub Actions, and Releases in a single panel.
+An **OpenCode Desktop** plugin for browsing local repository files, viewing local and remote Git logs, managing branches (switch, create, delete) and workspace status (inline diff previews, stage/unstage, discard, and AI-driven commit/push/release prompts), and browsing Issues, Pull Requests, GitHub Actions, and Releases in a single panel.
 
 ```bash
 opencode plugin add github:asaayuti/opencode-github-git
@@ -18,8 +18,12 @@ opencode plugin add github:asaayuti/opencode-github-git
 
 ## Features
 
-The **GitHub & Git** panel provides seven sections in the top switcher in the order **`Git Log | Status | Issues | PR | Actions | Releases | Branches`** (the default active section when the panel first opens is **`Git Log`**):
+The **GitHub & Git** panel provides eight sections in the top switcher in the order **`Code | Git Log | Status | Issues | PR | Actions | Releases | Branches`** (the default active section when the panel first opens is **`Git Log`**):
 
+- **Code**
+  - Browses the local repository working tree from the Git root (tracked files plus untracked non-ignored files, excluding deleted files and `.git`).
+  - Folders-first alphabetical listing with search filtering, **Show more** pagination, clickable breadcrumb + **Back** navigation, and current branch indicator.
+  - Click a file to open a read-only preview with line numbers (up to 400 lines, 400 characters per line, 256 KiB; binary files are detected and truncated previews show a notice).
 - **Git Log**
   - Displays up to 200 recent commits for both **`Local`** and **`Remote`** scopes.
   - Summary bar showing repository name, active branch, remote ref, and sync status (`ahead`/`behind`).
@@ -61,12 +65,12 @@ The **GitHub & Git** panel provides seven sections in the top switcher in the or
   - Also refreshes **`Status`** silently on panel focus and every 3 seconds as a lightweight fallback while the **`Status`** tab is active and the window is visible (skipping UI updates when nothing changed).
   - Ignores noise files (`*.lock`, `objects/`, `COMMIT_EDITMSG`).
   - Queues refreshes and pauses fallback checks while the window is hidden (`App.VisibilityChanged`), flushing immediately when it becomes visible again.
-  - **`PR`**, **`Issues`**, **`Actions`**, and **`Releases`** remain manually refreshed via the **`Refresh`** button.
+  - **`Code`** reloads when switching to the tab and via **`Refresh`**; **`PR`**, **`Issues`**, **`Actions`**, and **`Releases`** remain manually refreshed via the **`Refresh`** button.
 
 ## Prerequisites
 
 - **OpenCode Desktop** with GUI plugin support (`contract = "1.21"`).
-- **`git`** available on `PATH` (for **Git Log** and **Status**).
+- **`git`** available on `PATH` (for **Code**, **Git Log**, and **Status**).
 - **GitHub CLI (`gh`)** available on `PATH` and authenticated (`gh auth login`) for **PR**, **Issues**, **Actions**, and **Releases**.
 - **Node.js** (only required when rebuilding `init.js` from `src/`; zero external npm dependencies).
 

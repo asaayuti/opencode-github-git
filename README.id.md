@@ -6,7 +6,7 @@
 [![CI](https://github.com/asaayuti/opencode-github-git/actions/workflows/ci.yml/badge.svg)](https://github.com/asaayuti/opencode-github-git/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/asaayuti/opencode-github-git)](LICENSE)
 
-Plugin **OpenCode Desktop** untuk melihat riwayat commit Git (lokal & remote), mengelola branch (switch, create, delete) dan status workspace (pratinjau diff inline, stage/unstage, discard, serta prompt commit/push/release ke sesi OpenCode), serta menelusuri Issues, Pull Requests, GitHub Actions, dan Releases dalam satu panel.
+Plugin **OpenCode Desktop** untuk menjelajahi file repositori lokal, melihat riwayat commit Git (lokal & remote), mengelola branch (switch, create, delete) dan status workspace (pratinjau diff inline, stage/unstage, discard, serta prompt commit/push/release ke sesi OpenCode), serta menelusuri Issues, Pull Requests, GitHub Actions, dan Releases dalam satu panel.
 
 ```bash
 opencode plugin add github:asaayuti/opencode-github-git
@@ -18,8 +18,12 @@ opencode plugin add github:asaayuti/opencode-github-git
 
 ## Fitur
 
-Panel **GitHub & Git** memiliki tujuh section pada switcher atas dengan urutan **`Git Log | Status | Issues | PR | Actions | Releases | Branches`** (saat panel pertama dibuka, section aktif default adalah **`Git Log`**):
+Panel **GitHub & Git** memiliki delapan section pada switcher atas dengan urutan **`Code | Git Log | Status | Issues | PR | Actions | Releases | Branches`** (saat panel pertama dibuka, section aktif default adalah **`Git Log`**):
 
+- **Code**
+  - Menjelajahi working tree repositori lokal dari root Git (file tracked ditambah file untracked yang tidak di-ignore, tanpa file terhapus dan `.git`).
+  - Daftar alfabetis dengan folder di atas, filter pencarian, paginasi **Show more**, breadcrumb yang bisa diklik + tombol **Back**, dan indikator branch aktif.
+  - Klik file untuk membuka pratinjau read-only dengan nomor baris (maksimal 400 baris, 400 karakter per baris, 256 KiB; file biner terdeteksi dan pratinjau yang terpotong menampilkan catatan).
 - **Git Log**
   - Menampilkan hingga 200 commit terbaru untuk scope **`Local`** dan **`Remote`**.
   - Baris ringkasan menampilkan nama repo, branch aktif, ref remote, serta status sinkronisasi (`ahead`/`behind`).
@@ -61,12 +65,12 @@ Panel **GitHub & Git** memiliki tujuh section pada switcher atas dengan urutan *
   - Juga me-refresh **`Status`** secara *silent* saat panel difokuskan (`onFocus`) serta memakai fallback ringan setiap 3 detik **hanya** saat tab **`Status`** aktif dan jendela terlihat (tanpa me-render ulang UI bila tidak ada perubahan).
   - Mengabaikan file *noise* (`*.lock`, `objects/`, `COMMIT_EDITMSG`).
   - Mengantrekan refresh dan menjeda fallback saat jendela disembunyikan (`App.VisibilityChanged`), lalu langsung menjalankannya saat tampil kembali.
-  - **`PR`**, **`Issues`**, **`Actions`**, dan **`Releases`** tetap di-refresh secara manual lewat tombol **`Refresh`**.
+  - **`Code`** dimuat ulang saat berpindah ke tab dan lewat **`Refresh`**; **`PR`**, **`Issues`**, **`Actions`**, dan **`Releases`** tetap di-refresh secara manual lewat tombol **`Refresh`**.
 
 ## Prasyarat
 
 - **OpenCode Desktop** dengan dukungan plugin GUI (`contract = "1.21"`).
-- **`git`** tersedia di `PATH` (untuk fitur **Git Log** dan **Status**).
+- **`git`** tersedia di `PATH` (untuk fitur **Code**, **Git Log**, dan **Status**).
 - **GitHub CLI (`gh`)** tersedia di `PATH` dan sudah login (`gh auth login`) untuk fitur **PR**, **Issues**, **Actions**, dan **Releases**.
 - **Node.js** (hanya diperlukan bila membangun ulang `init.js` dari `src/`; tidak ada dependensi npm eksternal).
 

@@ -20,6 +20,9 @@ const PROJECT_MANIFEST_FILES = [
 ]
 const MAX_DIFF_LINES = 200
 const MAX_DIFF_LINE_LENGTH = 400
+const CODE_MAX_LINES = 400
+const CODE_MAX_LINE_LENGTH = 400
+const CODE_MAX_FILE_CHARS = 256 * 1024
 const MAX_ISSUE_LABELS = 5
 const SEARCH_URL = "https://github.com/pulls/authored"
 const ISSUES_SEARCH_URL = "https://github.com/issues/created"
@@ -31,6 +34,7 @@ const GIT_STASH_FORMAT = `%gd${GIT_FIELD_SEP}%h${GIT_FIELD_SEP}%aI${GIT_FIELD_SE
 const STASH_REF_RE = /^stash@\{\d+\}$/
 const GIT_ENV = { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }
 const SECTIONS = [
+  { id: "code", label: "Code" },
   { id: "git", label: "Git Log" },
   { id: "status", label: "Status" },
   { id: "issues", label: "Issues" },
@@ -171,6 +175,9 @@ module.exports = {
   STASH_LIMIT,
   MAX_DIFF_LINES,
   MAX_DIFF_LINE_LENGTH,
+  CODE_MAX_LINES,
+  CODE_MAX_LINE_LENGTH,
+  CODE_MAX_FILE_CHARS,
   MAX_RELEASE_NOTES_CHARS,
   MAX_ISSUE_LABELS,
   SEARCH_URL,

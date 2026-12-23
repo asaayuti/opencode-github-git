@@ -143,6 +143,18 @@ function createEmptyStashState(directory) {
   }
 }
 
+function createEmptyCodeState(directory) {
+  return {
+    status: "idle",
+    directory: directory || "",
+    repoRoot: "",
+    currentPath: "",
+    entries: [],
+    branch: "",
+    githubRepoUrl: null,
+  }
+}
+
 function getStashSignature(stashState) {
   if (!stashState || stashState.status !== "ready") return ""
   return (stashState.entries || [])
@@ -240,6 +252,7 @@ module.exports = {
   createEmptyReleasesState,
   createEmptyBranchesState,
   createEmptyStashState,
+  createEmptyCodeState,
   formatBranchTrack,
   isValidBranchName,
   formatGithubRepoSlug,

@@ -65,6 +65,52 @@ function parseAheadBehind(output) {
   return { ahead: Number(match[1]), behind: Number(match[2]) }
 }
 
+function normalizeCodePath(rawPath) {
+  const parts = String(rawPath || "")
+    .replace(/\\/g, "/")
+    .split("/")
+    .filter((part) => part && part !== ".")
+  if (parts.some((part) => part === "..")) return ""
+  return parts.join("/")
+}
+
+function parseCodeEntries(fileOutput, deletedOutput, currentPath) {
+  const current = normalizeCodePath(currentPath)
+  const prefix = current ? `${current}/` : ""
+  const deleted = new Set()
+  for (const raw of String(deletedOutput || "").split("\0")) {
+    if (!raw) continue
+    const normalized = String(raw).replace(/\\/g, "/").replace(/^\.\//, "")
+    if (normalized) deleted.add(normalized)
+  }
+  const dirs = new Map()
+  const files = new Map()
+  for (const raw of String(fileOutput || "").split("\0")) {
+    if (!raw) continue
+    const filePath = String(raw).replace(/\\/g, "/").replace(/^\.\//, "")
+    if (!filePath || deleted.has(filePath)) continue
+    if (prefix && !filePath.startsWith(prefix)) continue
+    const rel = prefix ? filePath.slice(prefix.length) : filePath
+    if (!rel) continue
+    const slash = rel.indexOf("/")
+    if (slash >= 0) {
+      const name = rel.slice(0, slash)
+      if (!name) continue
+      const dirPath = prefix ? `${prefix}${name}` : name
+      if (!dirs.has(dirPath)) {
+        dirs.set(dirPath, { key: `code:dir:${dirPath}`, type: "dir", name, path: dirPath })
+      }
+    } else {
+      const fullPath = prefix ? `${prefix}${rel}` : rel
+      if (!files.has(fullPath)) {
+        files.set(fullPath, { key: `code:file:${fullPath}`, type: "file", name: rel, path: fullPath })
+      }
+    }
+  }
+  const sortByName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+  return [...dirs.values()].sort(sortByName).concat([...files.values()].sort(sortByName))
+}
+
 function parseGitLog(output) {
   const text = String(output || "")
   if (!text.trim()) return []
@@ -375,6 +421,8 @@ module.exports = {
   normalizeWatchPath,
   classifyGitInnerPath,
   classifyChangedPath,
+  normalizeCodePath,
+  parseCodeEntries,
   parseAheadBehind,
   parseGitLog,
   parseGitStatus,
