@@ -379,14 +379,28 @@ function createStatusRenderers(ctx) {
 
     const entries = []
     let remaining = store.visible
-    const groupsToRender = store.statusScope === "all"
+    const isAllScope = store.statusScope === "all"
+    const isGroupCollapsed = (id) => isAllScope && Boolean(store.collapsedStatusGroups?.[id])
+    const toggleGroup = (id) => {
+      store.collapsedStatusGroups = {
+        ...(store.collapsedStatusGroups || {}),
+        [id]: !store.collapsedStatusGroups?.[id],
+      }
+      changed.Fire()
+    }
+    const groupsToRender = isAllScope
       ? STATUS_GROUPS.filter(({ id }) => groupedEntries[id].length > 0)
       : STATUS_GROUPS.filter(({ id }) => id === store.statusScope)
+    const expandableMatches = groupsToRender.reduce((sum, { id }) => {
+      return sum + (isGroupCollapsed(id) ? 0 : groupedEntries[id].length)
+    }, 0)
 
     for (const { id, label } of groupsToRender) {
       const items = groupedEntries[id]
-      if (items.length === 0 || remaining <= 0) continue
-      if (store.statusScope === "all") {
+      if (items.length === 0) continue
+      const collapsed = isGroupCollapsed(id)
+      if (!collapsed && remaining <= 0) continue
+      if (isAllScope) {
         entries.push(ui.row({
           key: `status-group-${id}`,
           w: "full",
@@ -398,10 +412,20 @@ function createStatusRenderers(ctx) {
           border: "border-weak",
           borderSides: [1, 0, 0, 0],
         }, [
-          ui.text(label, { size: 11, weight: "semibold", color: "text-weak" }),
+          ui.icon(collapsed ? "chevron-right" : "chevron-down", { size: 13, color: "text-weak" }),
+          ui.button({
+            key: `status-group-toggle-${id}`,
+            text: label,
+            label: `${label} (${items.length})`,
+            help: collapsed ? `Show ${label} files` : `Minimize ${label} files`,
+            minW: 0,
+            variant: "ghost",
+            onPress: view.Handler(() => toggleGroup(id)),
+          }),
           ui.text(String(items.length), { size: 11, tabular: true, color: "text-weak" }),
         ]))
       }
+      if (collapsed) continue
       const slice = items.slice(0, remaining)
       remaining -= slice.length
       for (const entry of slice) {
@@ -409,7 +433,7 @@ function createStatusRenderers(ctx) {
       }
     }
 
-    if (store.visible < totalMatches) {
+    if (store.visible < expandableMatches) {
       entries.push(ui.button({
         key: "show-more-status",
         text: "Show more",

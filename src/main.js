@@ -59,6 +59,7 @@ module.exports = plugin.defineWindow((ctx) => {
     stashAction: { busy: false, error: null, message: null },
     stashIncludeUntracked: true,
     expandedDiffKey: null,
+    collapsedStatusGroups: {},
     diffState: { key: null, status: "idle" },
     expandedStashRef: null,
     stashDiffState: { ref: null, status: "idle" },
@@ -154,6 +155,7 @@ module.exports = plugin.defineWindow((ctx) => {
     store.stashAction = { busy: false, error: null, message: null }
     store.editorAction = { busy: false, error: null, message: null }
     store.expandedDiffKey = null
+    store.collapsedStatusGroups = {}
     store.diffState = { key: null, status: "idle" }
     store.expandedStashRef = null
     store.stashDiffState = { ref: null, status: "idle" }
