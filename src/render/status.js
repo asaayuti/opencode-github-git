@@ -1,0 +1,449 @@
+const {
+  PLUGIN_VERSION,
+  PLUGIN_REPO_URL,
+  PLUGIN_RELEASES_URL,
+  PLUGIN_ISSUES_URL,
+  PAGE_SIZE,
+  ACTIONS_LIMIT,
+  RELEASES_LIMIT,
+  GIT_LOG_LIMIT,
+  BRANCHES_LIMIT,
+  STASH_LIMIT,
+  MAX_DIFF_LINES,
+  MAX_ISSUE_LABELS,
+  SEARCH_URL,
+  ISSUES_SEARCH_URL,
+  PAGES,
+  ACTIONS_SCOPES,
+  RELEASES_SCOPES,
+  BRANCHES_SCOPES,
+  STATE_TABS,
+  PR_STATE_TABS,
+  STATUS_SCOPES,
+  STATUS_GROUPS,
+  GIT_SCOPES,
+  SORT_OPTIONS,
+  PR_STATUS,
+  ISSUE_STATUS,
+  COMMIT_SCOPE_COLOR,
+  GITHUB_PR_URL,
+  GITHUB_ISSUE_URL,
+  GITHUB_REPO_URL,
+  GITHUB_ACTIONS_URL,
+  GITHUB_ACTION_RUN_URL,
+  GITHUB_RELEASES_URL,
+  GITHUB_RELEASE_URL,
+  GITHUB_COMMIT_URL,
+} = require("../constants")
+const {
+  normalizeIssueLabelColor,
+  formatCommitDate,
+  formatSyncSummary,
+  formatStatusSyncSummary,
+  formatGithubRepoSlug,
+  formatVersionLabel,
+  isSemverVersion,
+  shortDirName,
+  formatBranchTrack,
+  isValidBranchName,
+  getActionRunMeta,
+  getStatusCodeMeta,
+} = require("../utils")
+const { classifyDiffLine } = require("../parsers")
+
+function createStatusRenderers(ctx) {
+  const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+
+  function renderDiffPreview(entry) {
+    const diffState = store.diffState
+    const frameProps = {
+      key: `diff-${entry.key}`,
+      mt: 4,
+      ml: 18,
+      px: 8,
+      py: 6,
+      fill: "surface-1",
+      border: "border-weak",
+      borderWidth: 1,
+      radius: 6,
+    }
+    if (diffState.key !== entry.key || diffState.status === "idle" || diffState.status === "loading") {
+      return ui.frame(frameProps, [
+        ui.text("Loading diff…", { size: 11, color: "text-weak" }),
+      ])
+    }
+    if (diffState.status === "error") {
+      return ui.frame(frameProps, [
+        ui.text(`Could not load diff: ${diffState.message}`, { size: 11, color: "#f85149", wrap: true }),
+      ])
+    }
+    if (diffState.note) {
+      return ui.frame(frameProps, [
+        ui.text(diffState.note, { size: 11, color: "text-weak", wrap: true }),
+      ])
+    }
+    return ui.frame(frameProps, [
+      ui.col({ w: "full", scrollX: true, shrink: true, minW: 0 }, [
+        ui.col({ gap: 1 }, diffState.lines.map((line, index) => {
+          const style = classifyDiffLine(line)
+          return ui.text(line || " ", {
+            key: `diff-line-${index}`,
+            size: 11,
+            mono: true,
+            noWrap: true,
+            selectable: true,
+            ...(style.color ? { color: style.color } : {}),
+            ...(style.weight ? { weight: style.weight } : {}),
+          })
+        })),
+      ]),
+      ...(diffState.truncated
+        ? [
+            ui.text(`… Diff truncated (showing first ${MAX_DIFF_LINES} lines).`, {
+              pt: 4,
+              size: 11,
+              color: "text-weak",
+            }),
+          ]
+        : []),
+    ])
+  }
+
+  function renderStatusEntryRow(view, entry, groupLabel) {
+    const meta = getStatusCodeMeta(entry.code, entry.group)
+    const isExpanded = store.expandedDiffKey === entry.key
+    const displayPath = entry.origPath ? `${entry.origPath} → ${entry.path}` : entry.path
+    const isStaged = entry.group === "staged"
+    const busy = Boolean(store.gitAction?.busy)
+    return ui.frame({
+      key: entry.key,
+      gap: 2,
+      px: 10,
+      py: 6,
+      border: "border-weak",
+      borderSides: [1, 0, 0, 0],
+    }, [
+      ui.row({ gap: 6, align: "center" }, [
+        ui.icon(isExpanded ? "chevron-down" : "chevron-right", { size: 13, color: "text-weak" }),
+        ui.text(entry.code, {
+          size: 11,
+          mono: true,
+          weight: "semibold",
+          color: meta.color,
+          noWrap: true,
+        }),
+        ui.button({
+          text: displayPath,
+          label: `${groupLabel}: ${displayPath} (${meta.label})`,
+          help: isExpanded ? "Click to hide diff" : "Click to preview diff",
+          minW: 0,
+          variant: "ghost",
+          onPress: view.Handler(() => services.toggleDiff(entry)),
+        }),
+        ui.spacer({ grow: 1 }),
+        ...(entry.group === "unstaged" || entry.group === "untracked"
+          ? [
+              ui.iconButton({
+                key: `discard-${entry.key}`,
+                icon: entry.group === "untracked" ? "trash" : "arrow-undo-down",
+                label: entry.group === "untracked" ? `Delete ${displayPath}` : `Discard changes to ${displayPath}`,
+                help: entry.group === "untracked" ? "Delete untracked file" : "Discard unstaged changes",
+                size: "small",
+                variant: "ghost",
+                disabled: busy,
+                onPress: view.Handler(() => services.discardEntry(entry)),
+              }),
+            ]
+          : []),
+        ui.iconButton({
+          key: isStaged ? `unstage-${entry.key}` : `stage-${entry.key}`,
+          icon: isStaged ? "minus" : "plus",
+          label: isStaged ? `Unstage ${displayPath}` : `Stage ${displayPath}`,
+          help: isStaged ? "Unstage file" : "Stage file",
+          size: "small",
+          variant: "ghost",
+          disabled: busy,
+          onPress: view.Handler(() => {
+            if (isStaged) services.unstageEntry(entry)
+            else services.stageEntry(entry)
+          }),
+        }),
+      ]),
+      ...(isExpanded ? [renderDiffPreview(entry)] : []),
+    ])
+  }
+
+  function renderCommitBox(view) {
+    const statusState = store.statusState
+    if (statusState.status !== "ready") return []
+    const activeRepoInfo = store.repoInfo?.directory === store.activeDir ? store.repoInfo : null
+    const busy = Boolean(store.gitAction?.busy)
+    const isSendingCommit = busy && store.gitAction?.kind === "commit"
+    const isSendingPush = busy && store.gitAction?.kind === "push"
+    const isSendingRelease = busy && store.gitAction?.kind === "release"
+    const stagedCount = statusState.groups?.staged?.length || 0
+    const unstagedCount = statusState.groups?.unstaged?.length || 0
+    const untrackedCount = statusState.groups?.untracked?.length || 0
+    const conflictsCount = statusState.groups?.conflicts?.length || 0
+    const totalChanges = stagedCount + unstagedCount + untrackedCount
+    const commitChangesCount = stagedCount + unstagedCount
+    const canCommit = !busy && conflictsCount === 0 && commitChangesCount > 0
+    const aheadCount = statusState.aheadBehind?.ahead || 0
+    const hasUpstream = Boolean(statusState.upstream)
+    const upToDate = hasUpstream && Boolean(statusState.aheadBehind) && aheadCount === 0
+    const canPush = !busy &&
+      !statusState.initial &&
+      !statusState.detached &&
+      Boolean(statusState.branch) &&
+      Boolean(statusState.remoteName) &&
+      !upToDate
+    const showRelease = Boolean(activeRepoInfo?.hasPluginToml)
+    const currentReleaseVersion = showRelease
+      ? (activeRepoInfo.pluginVersion || activeRepoInfo.projectVersion)
+      : ""
+    const hasValidReleaseVersion = showRelease && isSemverVersion(currentReleaseVersion)
+    const hasChangesSinceTag = showRelease
+      ? (!activeRepoInfo.latestTag || activeRepoInfo.commitsSinceTag === null || activeRepoInfo.commitsSinceTag > 0 || totalChanges > 0)
+      : false
+    const canRelease = showRelease &&
+      !busy &&
+      conflictsCount === 0 &&
+      !statusState.initial &&
+      !statusState.detached &&
+      Boolean(statusState.branch) &&
+      Boolean(statusState.remoteName) &&
+      hasValidReleaseVersion &&
+      hasChangesSinceTag
+    const releaseHelp = conflictsCount > 0
+      ? "Resolve conflicts before releasing"
+      : statusState.initial
+        ? "No commits yet"
+        : statusState.detached || !statusState.branch
+          ? "Cannot release from a detached HEAD"
+          : !statusState.remoteName
+            ? "No Git remote configured"
+            : !hasValidReleaseVersion
+              ? "Could not determine a valid SemVer version"
+              : !hasChangesSinceTag
+                ? `No changes since ${activeRepoInfo.latestTag}`
+                : `Send release prompt for ${formatVersionLabel(currentReleaseVersion)} (SemVer, changelog, tag, release, update; no extra confirmation)`
+    const pushLabel = isSendingPush
+      ? "Sending…"
+      : aheadCount > 0
+        ? `Push ↑${aheadCount}`
+        : "Push"
+    const pushHelp = statusState.initial
+      ? "No commits to push yet"
+      : statusState.detached || !statusState.branch
+        ? "Cannot push from a detached HEAD"
+        : !statusState.remoteName
+          ? "No Git remote configured"
+          : upToDate
+            ? "Already up to date with upstream"
+            : hasUpstream
+              ? `Send push prompt to session (${statusState.upstream})`
+              : `Send push prompt to session (set upstream ${statusState.remoteName}/${statusState.branch})`
+    const commitHelp = conflictsCount > 0
+      ? "Resolve conflicts before committing"
+      : commitChangesCount === 0
+        ? "No changes to commit"
+        : stagedCount > 0
+          ? `Send commit prompt for ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"}`
+          : `Send commit prompt for ${commitChangesCount} ${commitChangesCount === 1 ? "change" : "changes"}`
+    const canUndoCommit = !busy && conflictsCount === 0 && !statusState.initial
+    const undoCommitHelp = conflictsCount > 0
+      ? "Resolve conflicts before undoing a commit"
+      : statusState.initial
+        ? "No commits yet"
+        : "Undo the last commit (git reset --soft HEAD~1); changes return to Staged"
+    const summaryText = conflictsCount > 0
+      ? `${conflictsCount} ${conflictsCount === 1 ? "conflict" : "conflicts"}`
+      : stagedCount > 0
+        ? `${stagedCount} staged`
+        : unstagedCount > 0
+          ? `${unstagedCount} unstaged`
+          : untrackedCount > 0
+            ? `${untrackedCount} untracked`
+            : aheadCount > 0
+              ? `${aheadCount} ahead`
+              : "Ready"
+    return [
+      ui.col({
+        key: "status-commit-box",
+        w: "full",
+        gap: 4,
+        px: 8,
+        py: 6,
+        fill: "surface-1",
+        border: "border-weak",
+        borderSides: [1, 0, 0, 0],
+      }, [
+        ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
+          ui.text(summaryText, { size: 11, color: "text-weak", tabular: true }),
+          ui.spacer({ grow: 1 }),
+          ui.button({
+            key: "commit-submit",
+            text: isSendingCommit ? "Sending…" : "Commit",
+            icon: "check",
+            size: "small",
+            variant: "neutral",
+            loading: isSendingCommit,
+            disabled: !canCommit,
+            help: commitHelp,
+            onPress: view.Handler(services.commitChanges),
+          }),
+          ui.button({
+            key: "git-undo-commit",
+            text: "Undo commit",
+            icon: "arrow-undo-down",
+            size: "small",
+            variant: "ghost",
+            disabled: !canUndoCommit,
+            help: undoCommitHelp,
+            onPress: view.Handler(services.undoLastCommit),
+          }),
+          ui.button({
+            key: "git-push",
+            text: pushLabel,
+            icon: "arrow-up",
+            size: "small",
+            variant: "ghost",
+            loading: isSendingPush,
+            disabled: !canPush,
+            help: pushHelp,
+            onPress: view.Handler(services.pushChanges),
+          }),
+          ...(showRelease
+            ? [
+                ui.button({
+                  key: "plugin-release",
+                  text: isSendingRelease ? "Sending…" : "Release",
+                  icon: "cloud-upload",
+                  size: "small",
+                  variant: "ghost",
+                  loading: isSendingRelease,
+                  disabled: !canRelease,
+                  help: releaseHelp,
+                  onPress: view.Handler(services.releasePlugin),
+                }),
+              ]
+            : []),
+        ]),
+        ...(store.gitAction?.error
+          ? [ui.text(store.gitAction.error, { key: "git-action-error", size: 11, color: "#f85149", wrap: true })]
+          : []),
+        ...(store.gitAction?.message
+          ? [
+              ui.text(store.gitAction.message, {
+                key: "git-action-message",
+                size: 11,
+                color: busy ? "text-weak" : "#3fb950",
+                wrap: true,
+              }),
+            ]
+          : []),
+      ]),
+    ]
+  }
+
+  function renderStatusRows(view, groupedEntries) {
+    const hasQuery = Boolean(search.Text().trim())
+    const totalMatches = STATUS_GROUPS.reduce((sum, { id }) => sum + groupedEntries[id].length, 0)
+    if (totalMatches === 0) {
+      if (hasQuery) {
+        return [ui.text("No matching files.", { px: 10, py: 10, color: "text-weak" })]
+      }
+      if (store.statusScope === "all") {
+        return [ui.text("Working tree is clean.", { px: 10, py: 10, color: "text-weak" })]
+      }
+      const scopeLabel = STATUS_SCOPES.find((s) => s.id === store.statusScope)?.label?.toLowerCase() || store.statusScope
+      return [ui.text(`No ${scopeLabel} files.`, { px: 10, py: 10, color: "text-weak" })]
+    }
+
+    const entries = []
+    let remaining = store.visible
+    const groupsToRender = store.statusScope === "all"
+      ? STATUS_GROUPS.filter(({ id }) => groupedEntries[id].length > 0)
+      : STATUS_GROUPS.filter(({ id }) => id === store.statusScope)
+
+    for (const { id, label } of groupsToRender) {
+      const items = groupedEntries[id]
+      if (items.length === 0 || remaining <= 0) continue
+      if (store.statusScope === "all") {
+        entries.push(ui.row({
+          key: `status-group-${id}`,
+          w: "full",
+          gap: 6,
+          px: 10,
+          py: 5,
+          align: "center",
+          fill: "surface-1",
+          border: "border-weak",
+          borderSides: [1, 0, 0, 0],
+        }, [
+          ui.text(label, { size: 11, weight: "semibold", color: "text-weak" }),
+          ui.text(String(items.length), { size: 11, tabular: true, color: "text-weak" }),
+        ]))
+      }
+      const slice = items.slice(0, remaining)
+      remaining -= slice.length
+      for (const entry of slice) {
+        entries.push(renderStatusEntryRow(view, entry, label))
+      }
+    }
+
+    if (store.visible < totalMatches) {
+      entries.push(ui.button({
+        key: "show-more-status",
+        text: "Show more",
+        onPress: view.Handler(() => {
+          store.visible += PAGE_SIZE
+          changed.Fire()
+        }),
+      }))
+    }
+    return entries
+  }
+
+  function renderStatusMeta() {
+    const statusState = store.statusState
+    if (statusState.status !== "ready") return []
+    const branchLabel = statusState.detached
+      ? "HEAD (detached)"
+      : statusState.branch || "HEAD"
+    const syncText = formatStatusSyncSummary(statusState)
+    const stateText = statusState.totalCount === 0
+      ? "Clean"
+      : `${statusState.totalCount} ${statusState.totalCount === 1 ? "change" : "changes"}`
+    return [
+      ui.col({ w: "full", gap: 4, px: 10, py: 5, fill: "surface-1", border: "border-weak", borderSides: [1, 0, 0, 0] }, [
+        ui.row({ gap: 6, align: "center", wrap: true }, [
+          ui.text(shortDirName(statusState.repoRoot), { size: 11, weight: "medium", color: "text-weak" }),
+          ui.text("·", { size: 11, color: "text-weak" }),
+          ui.text(branchLabel, { size: 11, mono: true, color: "text-weak" }),
+          ...(statusState.upstream ? [
+            ui.text("⇄", { size: 11, color: "text-weak" }),
+            ui.text(statusState.upstream, { size: 11, mono: true, color: "text-weak" }),
+          ] : []),
+          ...(syncText ? [
+            ui.text(`· ${syncText}`, { size: 11, tabular: true, color: "text-weak" }),
+          ] : []),
+          ui.text(`· ${stateText}`, {
+            size: 11,
+            tabular: true,
+            color: statusState.totalCount === 0 ? "#3fb950" : "text-weak",
+          }),
+          ...(statusState.initial ? [
+            ui.text("(no commits yet)", { size: 11, color: "text-weak" }),
+          ] : []),
+        ]),
+      ]),
+    ]
+  }
+
+  return { renderDiffPreview, renderStatusEntryRow, renderCommitBox, renderStatusRows, renderStatusMeta }
+}
+
+module.exports = {
+  createStatusRenderers,
+}

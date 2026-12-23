@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.5] - 2026-12-23
+
+### Changed
+- Refactored `render.js` and `services.js` into focused modules under `src/render/` and `src/services/`.
+- Renamed the Git page **Git Log** tab to **Log**.
+- CI now syntax-checks nested source modules under `src/*/*.js`.
+
 ## [1.4.4] - 2026-12-23
 
 ### Changed

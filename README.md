@@ -20,16 +20,16 @@ opencode plugin add github:asaayuti/opencode-github-git
 
 The **GitHub & Git** panel has a top switcher **`Git | GitHub`** with section tabs underneath:
 
-- **Git:** **`Code | Git Log | Status | Branches`**
+- **Git:** **`Code | Log | Status | Branches`**
 - **GitHub:** **`Issues | PR | Actions | Releases`**
 
-The default active page when the panel first opens is **Git**, with **Git Log** active; each page remembers its last active section when switching between Git and GitHub.
+The default active page when the panel first opens is **Git**, with **Log** active; each page remembers its last active section when switching between Git and GitHub.
 
 - **Code**
   - Browses the local repository working tree from the Git root (tracked files plus untracked non-ignored files, excluding deleted files and `.git`).
   - Folders-first alphabetical listing with search filtering, **Show more** pagination, clickable breadcrumb + **Back** navigation, and current branch indicator.
   - Click a file to open a read-only preview with line numbers (up to 400 lines, 400 characters per line, 256 KiB; binary files are detected and truncated previews show a notice).
-- **Git Log**
+- **Log** (Git Log)
   - Displays up to 200 recent commits for both **`Local`** and **`Remote`** scopes.
   - Summary bar showing repository name, active branch, remote ref, and sync status (`ahead`/`behind`).
   - Manual **`Fetch`** button to run `git fetch` (no auto-fetch).
@@ -93,8 +93,10 @@ opencode-github-git/
     ├── utils.js         # Pure helpers (label colors, GitHub repo URL parser, date & sync formatters)
     ├── parsers.js       # Watcher path classifier and parsers for git log, git status, and diff preview
     ├── watchers.js      # Git/workspace watchers, 300 ms debounce, hidden queue, and cleanup
-    ├── services.js      # git/gh CLI calls, stale request cancellation on repo switch, and silent refresh
-    ├── render.js        # Panel UI components, list rows, diff preview, meta rows, and sub-tabs
+    ├── services.js      # Orchestrator that wires the service modules below
+    ├── services/        # core, status, git-actions, git-log, github-search, github-actions, releases, branches, stash, code
+    ├── render.js        # Orchestrator that wires the render modules below
+    ├── render/          # panel, status, git, prs-issues, actions, releases, branches, stash, code, about
     └── main.js          # plugin.defineWindow entrypoint (store, services, watcher, panel, command)
 ```
 
@@ -115,7 +117,7 @@ node scripts/build.mjs --check
 To check JavaScript syntax across all source files and the bundle:
 
 ```bash
-for file in src/*.js init.js; do
+for file in src/*.js src/*/*.js init.js; do
   node --check "$file"
 done
 ```

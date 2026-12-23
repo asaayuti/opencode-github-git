@@ -20,16 +20,16 @@ opencode plugin add github:asaayuti/opencode-github-git
 
 Panel **GitHub & Git** memiliki switcher atas **`Git | GitHub`** dengan tab section di bawahnya:
 
-- **Git:** **`Code | Git Log | Status | Branches`**
+- **Git:** **`Code | Log | Status | Branches`**
 - **GitHub:** **`Issues | PR | Actions | Releases`**
 
-Halaman default saat panel pertama dibuka adalah **Git** dengan section aktif **Git Log**; setiap halaman mengingat section terakhirnya saat berpindah antara Git dan GitHub.
+Halaman default saat panel pertama dibuka adalah **Git** dengan section aktif **Log**; setiap halaman mengingat section terakhirnya saat berpindah antara Git dan GitHub.
 
 - **Code**
   - Menjelajahi working tree repositori lokal dari root Git (file tracked ditambah file untracked yang tidak di-ignore, tanpa file terhapus dan `.git`).
   - Daftar alfabetis dengan folder di atas, filter pencarian, paginasi **Show more**, breadcrumb yang bisa diklik + tombol **Back**, dan indikator branch aktif.
   - Klik file untuk membuka pratinjau read-only dengan nomor baris (maksimal 400 baris, 400 karakter per baris, 256 KiB; file biner terdeteksi dan pratinjau yang terpotong menampilkan catatan).
-- **Git Log**
+- **Log** (Git Log)
   - Menampilkan hingga 200 commit terbaru untuk scope **`Local`** dan **`Remote`**.
   - Baris ringkasan menampilkan nama repo, branch aktif, ref remote, serta status sinkronisasi (`ahead`/`behind`).
   - Tombol **`Fetch`** untuk menjalankan `git fetch` secara manual (tidak ada auto-fetch).
@@ -93,8 +93,10 @@ opencode-github-git/
     ├── utils.js         # Helper murni (warna label, parser URL repo GitHub, format tanggal & ringkasan sync)
     ├── parsers.js       # Klasifikasi path watcher serta parser git log, git status, dan diff preview
     ├── watchers.js      # Watcher perubahan Git/workspace, debounce 300 ms, antrean hidden, dan cleanup
-    ├── services.js      # Pemanggilan CLI git/gh, pembatalan request saat pindah repo, dan refresh silent
-    ├── render.js        # Komponen UI panel, baris daftar, preview diff, meta row, dan sub-tab
+    ├── services.js      # Orchestrator yang merangkai modul service di bawah
+    ├── services/        # core, status, git-actions, git-log, github-search, github-actions, releases, branches, stash, code
+    ├── render.js        # Orchestrator yang merangkai modul render di bawah
+    ├── render/          # panel, status, git, prs-issues, actions, releases, branches, stash, code, about
     └── main.js          # Entry point plugin.defineWindow (registrasi store, service, watcher, panel, command)
 ```
 
@@ -115,7 +117,7 @@ node scripts/build.mjs --check
 Jika ingin memverifikasi sintaks seluruh file sumber dan hasil bundle:
 
 ```bash
-for file in src/*.js init.js; do
+for file in src/*.js src/*/*.js init.js; do
   node --check "$file"
 done
 ```

@@ -41,7 +41,7 @@ const PAGES = [
     defaultSection: "git",
     sections: [
       { id: "code", label: "Code" },
-      { id: "git", label: "Git Log" },
+      { id: "git", label: "Log" },
       { id: "status", label: "Status" },
       { id: "branches", label: "Branches" },
     ],

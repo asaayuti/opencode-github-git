@@ -1,0 +1,418 @@
+const {
+  PAGE_SIZE,
+  SEARCH_LIMIT,
+  ACTIONS_LIMIT,
+  RELEASES_LIMIT,
+  GIT_LOG_LIMIT,
+  BRANCHES_LIMIT,
+  STASH_LIMIT,
+  CODE_MAX_LINES,
+  CODE_MAX_LINE_LENGTH,
+  CODE_MAX_FILE_CHARS,
+  MAX_RELEASE_NOTES_CHARS,
+  GIT_LOG_FORMAT,
+  GIT_BRANCH_FORMAT,
+  GIT_STASH_FORMAT,
+  STASH_REF_RE,
+  GIT_ENV,
+  PROJECT_MANIFEST_FILES,
+} = require("../constants")
+const {
+  parseGithubRepoUrl,
+  formatGithubRepoSlug,
+  isSemverVersion,
+  createEmptyGitState,
+  createEmptyStatusState,
+  createEmptyActionsState,
+  createEmptyReleasesState,
+  createEmptyBranchesState,
+  createEmptyStashState,
+  createEmptyCodeState,
+  isValidBranchName,
+  findStatusEntryByKey,
+  getStatusSignature,
+  getDiffSignature,
+  getStashSignature,
+} = require("../utils")
+const {
+  normalizeCodePath,
+  parseCodeEntries,
+  parseAheadBehind,
+  parseGitLog,
+  parseGitStatus,
+  parseDiffPreview,
+  parseProjectVersion,
+  parsePluginTomlMeta,
+  parseGitBranches,
+  parseGitStashList,
+} = require("../parsers")
+
+function createBranchServices(ctx, services) {
+  const { Process, Workspace, Composer, Sessions, Server, Layout, Dialog, branchInput, stashInput, store, changed, resolveDirectory, runtime } = ctx
+  const runGit = (...args) => services.runGit(...args)
+  const syncRepoInfo = (...args) => services.syncRepoInfo(...args)
+  const refreshStatus = (...args) => services.refreshStatus(...args)
+  const refreshGit = (...args) => services.refreshGit(...args)
+
+  async function loadBranchesData(dir) {
+    const topResult = await runGit(dir, ["rev-parse", "--show-toplevel"])
+    if (!topResult.ok) {
+      const detail = String(topResult.stderr || topResult.error || "").trim()
+      if (/not a git repository/i.test(detail)) {
+        throw new Error("Current workspace is not a Git repository.")
+      }
+      throw new Error(detail || "Could not read Git repository.")
+    }
+    const repoRoot = topResult.stdout.trim() || dir
+
+    const [refsRes, headRes, remotesRes] = await Promise.all([
+      runGit(repoRoot, [
+        "--no-optional-locks",
+        "for-each-ref",
+        "--sort=-committerdate",
+        `--format=${GIT_BRANCH_FORMAT}`,
+        "refs/heads",
+        "refs/remotes",
+      ]),
+      runGit(repoRoot, ["--no-optional-locks", "rev-parse", "--abbrev-ref", "HEAD"]),
+      runGit(repoRoot, ["remote"]),
+    ])
+    if (!refsRes.ok) {
+      throw new Error(String(refsRes.stderr || refsRes.error || "Failed to list branches.").trim())
+    }
+
+    const remotes = remotesRes.ok
+      ? remotesRes.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+      : []
+    const parsed = parseGitBranches(refsRes.stdout, remotes)
+    const headName = headRes.ok ? headRes.stdout.trim() : ""
+    const initial = !headRes.ok && parsed.local.length === 0
+    const detached = headName === "HEAD"
+
+    let remoteName = ""
+    if (remotes.includes("origin")) remoteName = "origin"
+    else if (remotes.length > 0) remoteName = remotes[0]
+    let githubRepoUrl = null
+    if (remoteName) {
+      const urlRes = await runGit(repoRoot, ["remote", "get-url", remoteName])
+      if (urlRes.ok) githubRepoUrl = parseGithubRepoUrl(urlRes.stdout)
+    }
+
+    return {
+      status: "ready",
+      directory: dir,
+      repoRoot,
+      githubRepoUrl,
+      remoteName,
+      remotes,
+      currentBranch: parsed.currentBranch || (!detached && !initial && headName !== "HEAD" ? headName : ""),
+      detached,
+      initial,
+      local: parsed.local.slice(0, BRANCHES_LIMIT),
+      remote: parsed.remote.slice(0, BRANCHES_LIMIT),
+      limited: parsed.local.length > BRANCHES_LIMIT || parsed.remote.length > BRANCHES_LIMIT,
+      fetching: false,
+      fetchError: null,
+    }
+  }
+
+  function refreshBranches(targetDir, options) {
+    const silent = Boolean(options?.silent)
+    const dir = resolveDirectory(targetDir)
+    store.activeDir = dir
+    if (!dir) {
+      runtime.branchesReqId += 1
+      runtime.branchesInFlight = false
+      store.branchesState = { status: "no-workspace", directory: "", githubRepoUrl: null, fetching: false, fetchError: null }
+      changed.Fire()
+      return
+    }
+    if (silent && (runtime.branchesInFlight || store.branchesState.status === "loading")) return
+    const reqId = ++runtime.branchesReqId
+    runtime.branchesInFlight = true
+    const hadReady = store.branchesState.directory === dir && store.branchesState.status === "ready"
+    if (!silent || !hadReady) {
+      store.branchesState = {
+        ...(store.branchesState.directory === dir ? store.branchesState : createEmptyBranchesState(dir)),
+        status: "loading",
+        directory: dir,
+        fetching: false,
+      }
+      changed.Fire()
+    }
+    task.spawn(async () => {
+      try {
+        const next = await loadBranchesData(dir)
+        if (reqId !== runtime.branchesReqId) return
+        runtime.branchesInFlight = false
+        store.branchesState = next
+        syncRepoInfo(dir, next.githubRepoUrl)
+      } catch (error) {
+        if (reqId !== runtime.branchesReqId) return
+        runtime.branchesInFlight = false
+        if (!(silent && hadReady)) {
+          store.branchesState = {
+            status: "error",
+            directory: dir,
+            githubRepoUrl: null,
+            fetching: false,
+            fetchError: null,
+            message: String(error.message || error).slice(0, 500),
+          }
+        }
+      }
+      changed.Fire()
+    })
+  }
+
+  function fetchBranchesRemote() {
+    const dir = store.branchesState.repoRoot || resolveDirectory()
+    const remoteName = store.branchesState.remoteName
+    if (!dir || store.branchesState.fetching || !remoteName) return
+    const reqId = ++runtime.branchesReqId
+    runtime.branchesInFlight = true
+    store.branchesState = { ...store.branchesState, fetching: true, fetchError: null }
+    changed.Fire()
+    task.spawn(async () => {
+      try {
+        const fetchRes = await runGit(dir, ["fetch", "--prune", remoteName], 30)
+        if (reqId !== runtime.branchesReqId) return
+        if (!fetchRes.ok) {
+          runtime.branchesInFlight = false
+          const message = String(fetchRes.stderr || fetchRes.error || "git fetch failed.").trim().slice(0, 500)
+          store.branchesState = { ...store.branchesState, fetching: false, fetchError: message }
+          changed.Fire()
+          return
+        }
+        const next = await loadBranchesData(store.branchesState.directory || dir)
+        if (reqId !== runtime.branchesReqId) return
+        runtime.branchesInFlight = false
+        store.branchesState = next
+        syncRepoInfo(store.branchesState.directory || dir, next.githubRepoUrl)
+        if (store.gitState.status !== "idle") {
+          refreshGit(store.branchesState.directory || dir, { silent: true })
+        }
+      } catch (error) {
+        if (reqId !== runtime.branchesReqId) return
+        runtime.branchesInFlight = false
+        store.branchesState = {
+          ...store.branchesState,
+          fetching: false,
+          fetchError: String(error.message || error).slice(0, 500),
+        }
+      }
+      changed.Fire()
+    })
+  }
+
+  function runBranchAction(args, options) {
+    const dir = store.branchesState.repoRoot || store.activeDir
+    if (!dir || store.branchAction?.busy) return
+    const actionDir = store.activeDir
+    store.branchAction = { busy: true, error: null, message: null }
+    changed.Fire()
+    task.spawn(async () => {
+      try {
+        const res = await runGit(dir, args, options?.timeout || 30)
+        if (store.activeDir !== actionDir) return
+        if (!res.ok) {
+          const detail = String(res.stderr || res.stdout || res.error || "Git branch command failed.").trim().slice(0, 500)
+          if (options?.onError) {
+            const handled = await options.onError(detail, actionDir)
+            if (handled) return
+          }
+          store.branchAction = { busy: false, error: detail, message: null }
+          changed.Fire()
+          return
+        }
+        const message = options?.onSuccess ? (options.onSuccess(res) || null) : null
+        store.branchAction = { busy: false, error: null, message }
+        refreshBranches(actionDir, { silent: true })
+        if (store.statusState.status !== "idle") {
+          refreshStatus(actionDir, { silent: true })
+        }
+        if (store.gitState.status !== "idle") {
+          refreshGit(actionDir, { silent: true })
+        }
+      } catch (error) {
+        if (store.activeDir !== actionDir) return
+        store.branchAction = {
+          busy: false,
+          error: String(error.message || error).slice(0, 500),
+          message: null,
+        }
+      }
+      changed.Fire()
+    })
+  }
+
+  function checkoutBranch(branch) {
+    if (!branch || branch.isCurrent || store.branchAction?.busy) return
+    if (store.branchesState.status !== "ready") return
+    const name = String(branch.name || "").trim()
+    if (!name || name.startsWith("-")) return
+    if (branch.scope === "remote") {
+      const targetLocal = String(branch.shortRemoteBranch || "").trim()
+      if (!targetLocal || targetLocal.startsWith("-")) return
+      const existingLocal = (store.branchesState.local || []).find((b) => b.name === targetLocal)
+      if (existingLocal) {
+        if (existingLocal.isCurrent) return
+        runBranchAction(["switch", targetLocal], {
+          onSuccess: () => `Switched to ${targetLocal}.`,
+        })
+        return
+      }
+      runBranchAction(["switch", "--track", name], {
+        onSuccess: () => `Checked out ${targetLocal} tracking ${name}.`,
+      })
+      return
+    }
+    runBranchAction(["switch", name], {
+      onSuccess: () => `Switched to ${name}.`,
+    })
+  }
+
+  function createBranch(rawName) {
+    if (store.branchAction?.busy || store.branchesState.status !== "ready") return
+    const name = String(rawName !== undefined ? rawName : (branchInput?.Text?.() || "")).trim()
+    if (!isValidBranchName(name)) {
+      store.branchAction = {
+        busy: false,
+        error: "Invalid branch name. Avoid spaces, leading '-', '..', '@{', or special characters.",
+        message: null,
+      }
+      changed.Fire()
+      return
+    }
+    const dir = store.branchesState.repoRoot || store.activeDir
+    if (!dir) return
+    const actionDir = store.activeDir
+    store.branchAction = { busy: true, error: null, message: null }
+    changed.Fire()
+    task.spawn(async () => {
+      try {
+        const checkRes = await runGit(dir, ["check-ref-format", "--branch", name], 10)
+        if (store.activeDir !== actionDir) return
+        if (!checkRes.ok) {
+          store.branchAction = {
+            busy: false,
+            error: String(checkRes.stderr || `Invalid branch name: "${name}".`).trim().slice(0, 500),
+            message: null,
+          }
+          changed.Fire()
+          return
+        }
+        const switchRes = await runGit(dir, ["switch", "-c", name], 30)
+        if (store.activeDir !== actionDir) return
+        if (!switchRes.ok) {
+          store.branchAction = {
+            busy: false,
+            error: String(switchRes.stderr || switchRes.stdout || switchRes.error || "Could not create branch.").trim().slice(0, 500),
+            message: null,
+          }
+          changed.Fire()
+          return
+        }
+        try {
+          branchInput?.SetText?.("")
+        } catch {}
+        store.branchAction = { busy: false, error: null, message: `Created and switched to ${name}.` }
+        refreshBranches(actionDir, { silent: true })
+        if (store.statusState.status !== "idle") {
+          refreshStatus(actionDir, { silent: true })
+        }
+        if (store.gitState.status !== "idle") {
+          refreshGit(actionDir, { silent: true })
+        }
+      } catch (error) {
+        if (store.activeDir !== actionDir) return
+        store.branchAction = {
+          busy: false,
+          error: String(error.message || error).slice(0, 500),
+          message: null,
+        }
+      }
+      changed.Fire()
+    })
+  }
+
+  function deleteBranch(branch) {
+    if (!branch || branch.scope !== "local" || branch.isCurrent || store.branchAction?.busy) return
+    if (store.branchesState.status !== "ready") return
+    const name = String(branch.name || "").trim()
+    if (!name || name.startsWith("-")) return
+    if (!Dialog?.ConfirmAsync) {
+      store.branchAction = {
+        busy: false,
+        error: "Confirmation dialog is unavailable — delete aborted for safety.",
+        message: null,
+      }
+      changed.Fire()
+      return
+    }
+    const actionDir = store.activeDir
+    task.spawn(async () => {
+      let confirmed = false
+      try {
+        confirmed = Boolean(await Dialog.ConfirmAsync({
+          title: "Delete local branch?",
+          body: `This will delete local branch "${name}". Unmerged branches will prompt again before force deleting.`,
+          confirmLabel: "Delete",
+          cancelLabel: "Cancel",
+          destructive: true,
+        }))
+      } catch {
+        confirmed = false
+      }
+      if (!confirmed || store.activeDir !== actionDir || store.branchAction?.busy) return
+      runBranchAction(["branch", "-d", "--", name], {
+        onSuccess: () => `Deleted branch ${name}.`,
+        onError: async (detail, errDir) => {
+          if (!/not fully merged/i.test(detail)) return false
+          let forceConfirmed = false
+          try {
+            forceConfirmed = Boolean(await Dialog.ConfirmAsync({
+              title: "Branch is not fully merged",
+              body: `"${name}" has commits that are not merged into the current branch or upstream. Force delete it permanently?`,
+              confirmLabel: "Force delete",
+              cancelLabel: "Cancel",
+              destructive: true,
+            }))
+          } catch {
+            forceConfirmed = false
+          }
+          if (!forceConfirmed || store.activeDir !== errDir) {
+            store.branchAction = { busy: false, error: null, message: null }
+            changed.Fire()
+            return true
+          }
+          const forceDir = store.branchesState.repoRoot || errDir
+          const forceRes = await runGit(forceDir, ["branch", "-D", "--", name], 30)
+          if (store.activeDir !== errDir) return true
+          if (!forceRes.ok) {
+            store.branchAction = {
+              busy: false,
+              error: String(forceRes.stderr || forceRes.stdout || forceRes.error || "Could not force delete branch.").trim().slice(0, 500),
+              message: null,
+            }
+            changed.Fire()
+            return true
+          }
+          store.branchAction = { busy: false, error: null, message: `Force deleted branch ${name}.` }
+          refreshBranches(errDir, { silent: true })
+          if (store.gitState.status !== "idle") {
+            refreshGit(errDir, { silent: true })
+          }
+          changed.Fire()
+          return true
+        },
+      })
+    })
+  }
+
+  return { loadBranchesData, refreshBranches, fetchBranchesRemote, runBranchAction, checkoutBranch, createBranch, deleteBranch }
+}
+
+module.exports = {
+  createBranchServices,
+}

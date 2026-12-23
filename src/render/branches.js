@@ -1,0 +1,265 @@
+const {
+  PLUGIN_VERSION,
+  PLUGIN_REPO_URL,
+  PLUGIN_RELEASES_URL,
+  PLUGIN_ISSUES_URL,
+  PAGE_SIZE,
+  ACTIONS_LIMIT,
+  RELEASES_LIMIT,
+  GIT_LOG_LIMIT,
+  BRANCHES_LIMIT,
+  STASH_LIMIT,
+  MAX_DIFF_LINES,
+  MAX_ISSUE_LABELS,
+  SEARCH_URL,
+  ISSUES_SEARCH_URL,
+  PAGES,
+  ACTIONS_SCOPES,
+  RELEASES_SCOPES,
+  BRANCHES_SCOPES,
+  STATE_TABS,
+  PR_STATE_TABS,
+  STATUS_SCOPES,
+  STATUS_GROUPS,
+  GIT_SCOPES,
+  SORT_OPTIONS,
+  PR_STATUS,
+  ISSUE_STATUS,
+  COMMIT_SCOPE_COLOR,
+  GITHUB_PR_URL,
+  GITHUB_ISSUE_URL,
+  GITHUB_REPO_URL,
+  GITHUB_ACTIONS_URL,
+  GITHUB_ACTION_RUN_URL,
+  GITHUB_RELEASES_URL,
+  GITHUB_RELEASE_URL,
+  GITHUB_COMMIT_URL,
+} = require("../constants")
+const {
+  normalizeIssueLabelColor,
+  formatCommitDate,
+  formatSyncSummary,
+  formatStatusSyncSummary,
+  formatGithubRepoSlug,
+  formatVersionLabel,
+  isSemverVersion,
+  shortDirName,
+  formatBranchTrack,
+  isValidBranchName,
+  getActionRunMeta,
+  getStatusCodeMeta,
+} = require("../utils")
+const { classifyDiffLine } = require("../parsers")
+
+function createBranchRenderers(ctx) {
+  const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+
+  function renderBranchesMeta() {
+    const branchesState = store.branchesState
+    const isReady = branchesState.status === "ready"
+    if (!isReady && !branchesState.fetchError) return []
+    const branchLabel = branchesState.currentBranch || (branchesState.detached ? "HEAD (detached)" : "HEAD")
+    const localCount = branchesState.local?.length || 0
+    const remoteCount = branchesState.remote?.length || 0
+    return [
+      ui.col({ w: "full", gap: 4, px: 10, py: 5, fill: "surface-1", border: "border-weak", borderSides: [1, 0, 0, 0] }, [
+        ...(isReady
+          ? [
+              ui.row({ gap: 6, align: "center", wrap: true }, [
+                ui.text(shortDirName(branchesState.repoRoot), { size: 11, weight: "medium", color: "text-weak" }),
+                ui.text("·", { size: 11, color: "text-weak" }),
+                ui.text(branchLabel, { size: 11, mono: true, color: "text-weak" }),
+                ui.text(`· ${localCount} local`, { size: 11, tabular: true, color: "text-weak" }),
+                ui.text(`· ${remoteCount} remote`, { size: 11, tabular: true, color: "text-weak" }),
+                ...(branchesState.initial
+                  ? [ui.text("(no commits yet)", { size: 11, color: "text-weak" })]
+                  : []),
+              ]),
+            ]
+          : []),
+        ...(branchesState.fetchError
+          ? [ui.text(`Fetch failed: ${branchesState.fetchError}`, { size: 11, color: "#f85149", wrap: true })]
+          : []),
+      ]),
+    ]
+  }
+
+  function renderCreateBranchBar(view) {
+    const branchesState = store.branchesState
+    if (branchesState.status !== "ready") return []
+    const busy = Boolean(store.branchAction?.busy)
+    const rawName = (branchInput?.Text?.() || "").trim()
+    const canCreate = !busy && rawName.length > 0 && isValidBranchName(rawName)
+    return [
+      ui.col({ w: "full", gap: 4, px: 8, py: 6, fill: "surface-1", border: "border-weak", borderSides: [1, 0, 0, 0] }, [
+        ui.row({ w: "full", gap: 6, align: "center" }, [
+          ui.field({
+            key: "branch-new-name",
+            editor: branchInput,
+            w: "full",
+            grow: 1,
+            minW: 0,
+            label: "New branch name",
+            placeholder: "New branch name (from HEAD)",
+            icon: "branch",
+            clearable: rawName !== "",
+            onSubmit: view.Handler(() => services.createBranch()),
+          }),
+          ui.button({
+            key: "branch-create",
+            text: busy ? "Working…" : "Create",
+            icon: "plus",
+            size: "small",
+            variant: canCreate ? "neutral" : "ghost-muted",
+            disabled: !canCreate,
+            help: !rawName
+              ? "Enter a branch name"
+              : !isValidBranchName(rawName)
+                ? "Invalid branch name"
+                : `Create and switch to "${rawName}"`,
+            onPress: view.Handler(() => services.createBranch()),
+          }),
+        ]),
+        ...(store.branchAction?.error
+          ? [ui.text(store.branchAction.error, { size: 11, color: "#f85149", wrap: true })]
+          : store.branchAction?.message
+            ? [ui.text(store.branchAction.message, { size: 11, color: "#3fb950", wrap: true })]
+            : []),
+      ]),
+    ]
+  }
+
+  function renderBranchRows(view, branches) {
+    if (branches.length === 0) {
+      let emptyText = "No matching branches."
+      if (!search.Text().trim()) {
+        if (store.branchesScope === "local") emptyText = "No local branches found."
+        else if (store.branchesScope === "remote") emptyText = "No remote branches found."
+        else emptyText = "No branches yet."
+      }
+      return [ui.text(emptyText, { px: 10, py: 10, color: "text-weak" })]
+    }
+    const busy = Boolean(store.branchAction?.busy)
+    const entries = branches.slice(0, store.visible).map((branch) => {
+      const isRemote = branch.scope === "remote"
+      const iconColor = branch.isCurrent
+        ? "#3fb950"
+        : isRemote
+          ? "#58a6ff"
+          : "text-weak"
+      const trackText = formatBranchTrack(branch.track)
+      const metaParts = []
+      if (branch.hash) metaParts.push(branch.hash)
+      if (branch.date) metaParts.push(formatCommitDate(branch.date))
+      if (branch.upstream) metaParts.push(`→ ${branch.upstream}`)
+      if (trackText) metaParts.push(trackText)
+      if (branch.subject) metaParts.push(branch.subject)
+      const switchLabel = isRemote ? "Checkout" : "Switch"
+      const switchHelp = isRemote
+        ? `Check out "${branch.shortRemoteBranch || branch.name}" tracking ${branch.name}`
+        : `Switch to branch "${branch.name}"`
+      return ui.frame({
+        key: `branch-${branch.scope}-${branch.name}`,
+        gap: 3,
+        px: 10,
+        py: 8,
+        border: "border-weak",
+        borderSides: [1, 0, 0, 0],
+      }, [
+        ui.row({ gap: 6, align: "center" }, [
+          ui.icon("branch", { size: 14, color: iconColor }),
+          ui.text(branch.name, {
+            size: 13,
+            mono: true,
+            weight: branch.isCurrent ? "semibold" : undefined,
+            grow: 1,
+            minW: 0,
+            truncate: true,
+          }),
+          ...(branch.isCurrent
+            ? [
+                ui.frame({
+                  key: `branch-current-${branch.name}`,
+                  px: 6,
+                  py: 1,
+                  radius: 10,
+                  border: "#3fb950",
+                  borderWidth: 1,
+                }, [
+                  ui.text("Current", { size: 11, color: "#3fb950", noWrap: true }),
+                ]),
+              ]
+            : []),
+          ...(isRemote
+            ? [
+                ui.frame({
+                  key: `branch-remote-${branch.name}`,
+                  px: 6,
+                  py: 1,
+                  radius: 10,
+                  border: "#58a6ff",
+                  borderWidth: 1,
+                }, [
+                  ui.text("Remote", { size: 11, color: "#58a6ff", noWrap: true }),
+                ]),
+              ]
+            : []),
+          ...(!branch.isCurrent
+            ? [
+                ui.button({
+                  key: `branch-switch-${branch.scope}-${branch.name}`,
+                  text: switchLabel,
+                  size: "small",
+                  variant: "ghost",
+                  disabled: busy,
+                  help: switchHelp,
+                  onPress: view.Handler(() => services.checkoutBranch(branch)),
+                }),
+              ]
+            : []),
+          ...(!isRemote && !branch.isCurrent
+            ? [
+                ui.iconButton({
+                  key: `branch-delete-${branch.name}`,
+                  icon: "trash",
+                  size: "small",
+                  variant: "ghost",
+                  label: `Delete local branch ${branch.name}`,
+                  help: `Delete local branch "${branch.name}"`,
+                  disabled: busy,
+                  onPress: view.Handler(() => services.deleteBranch(branch)),
+                }),
+              ]
+            : []),
+        ]),
+        ...(metaParts.length > 0
+          ? [
+              ui.text(metaParts.join(" · "), {
+                pl: 20,
+                size: 12,
+                color: "text-weak",
+                truncate: true,
+              }),
+            ]
+          : []),
+      ])
+    })
+    if (store.visible < branches.length) {
+      entries.push(ui.button({
+        key: "show-more-branches",
+        text: "Show more",
+        onPress: view.Handler(() => {
+          store.visible += PAGE_SIZE
+          changed.Fire()
+        }),
+      }))
+    }
+    return entries
+  }
+
+  return { renderBranchesMeta, renderCreateBranchBar, renderBranchRows }
+}
+
+module.exports = {
+  createBranchRenderers,
+}
