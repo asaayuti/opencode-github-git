@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-23
+
+### Added
+- **Push** now commits staged or tracked changes first (excluding untracked files unless staged) before pushing; the button stays available when up to date if there are committable changes.
+- The panel footer now shows the installed plugin version (`Plugin vX.Y.Z`) alongside the project version.
+
+### Changed
+- Git page tab order is now **`Status | Log | Code | Branches`**, with **Status** as the default active tab.
+
 ## [1.4.5] - 2026-12-23
 
 ### Changed
