@@ -8,6 +8,7 @@ const { createReleaseServices } = require("./services/releases")
 const { createBranchServices } = require("./services/branches")
 const { createStashServices } = require("./services/stash")
 const { createCodeServices } = require("./services/code")
+const { createEditorServices } = require("./services/editor")
 
 function createDataServices(deps) {
   const runtime = {
@@ -51,6 +52,7 @@ function createDataServices(deps) {
   createBranchServices(ctx, services),
   createStashServices(ctx, services),
   createCodeServices(ctx, services),
+  createEditorServices(ctx, services),
   ]
   for (const mod of modules) Object.assign(services, mod)
 
@@ -95,6 +97,7 @@ function createDataServices(deps) {
     commitChanges: services.commitChanges,
     pushChanges: services.pushChanges,
     releasePlugin: services.releasePlugin,
+    openProjectInEditor: services.openProjectInEditor,
   }
 }
 

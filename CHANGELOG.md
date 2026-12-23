@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-23
+
+### Added
+- **Open in Editor** selector in the panel header (VS Code, Cursor, Antigravity, OpenIDEA, Zed, VSCodium) with a button to open the active workspace folder using the selected editor's CLI command.
+- Success and error messages for opening the project in an editor.
+
+### Fixed
+- Editor processes are launched detached so long-running editors such as OpenIDEA stay open after launch.
+
 ## [1.5.0] - 2026-12-23
 
 ### Added

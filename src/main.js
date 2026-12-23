@@ -75,6 +75,8 @@ module.exports = plugin.defineWindow((ctx) => {
     actionsScope: "all",
     releasesScope: "all",
     sortBy: "updatedAt",
+    openEditor: "vscode",
+    editorAction: { busy: false, error: null, message: null },
     visible: PAGE_SIZE,
     activeDir: "",
   }
@@ -150,6 +152,7 @@ module.exports = plugin.defineWindow((ctx) => {
     store.gitAction = { busy: false, kind: null, error: null, message: null }
     store.branchAction = { busy: false, error: null, message: null }
     store.stashAction = { busy: false, error: null, message: null }
+    store.editorAction = { busy: false, error: null, message: null }
     store.expandedDiffKey = null
     store.diffState = { key: null, status: "idle" }
     store.expandedStashRef = null

@@ -23,6 +23,7 @@ const {
   STATUS_GROUPS,
   GIT_SCOPES,
   SORT_OPTIONS,
+  EDITOR_OPTIONS,
   PR_STATUS,
   ISSUE_STATUS,
   COMMIT_SCOPE_COLOR,
@@ -122,6 +123,7 @@ function createPanelRenderer(ctx, renderers) {
     const codeFileState = store.codeFileState
     const activePage = PAGES.find((page) => page.id === store.activePage) || PAGES[0]
     const visibleSections = activePage.sections
+    const selectedEditor = EDITOR_OPTIONS.find((option) => option.value === store.openEditor) || EDITOR_OPTIONS[0]
     const isCodeTab = activeSection === "code"
     const isGitTab = activeSection === "git"
     const isBranchesTab = activeSection === "branches"
@@ -714,8 +716,29 @@ function createPanelRenderer(ctx, renderers) {
           ])
 
     return ui.col({ w: "full", h: "full", gap: 8, px: 12, py: 12 }, [
-      ui.row({ gap: 6, align: "center" }, [
+      ui.row({ gap: 6, align: "center", wrap: true }, [
         ui.text(headerTitle, { size: 20, weight: "semibold", grow: 1 }),
+        ui.select({
+          label: "Editor",
+          value: selectedEditor.value,
+          options: EDITOR_OPTIONS.map(({ value, label }) => ({ value, label })),
+          onChange: view.Handler(({ value }) => {
+            if (!EDITOR_OPTIONS.some((option) => option.value === value)) return
+            store.openEditor = value
+            changed.Fire()
+          }),
+        }),
+        ui.button({
+          key: "open-in-editor",
+          text: store.editorAction?.busy ? "Opening…" : "Open in Editor",
+          icon: "arrow-up-right",
+          size: "small",
+          variant: "ghost",
+          loading: Boolean(store.editorAction?.busy),
+          disabled: !store.activeDir || Boolean(store.editorAction?.busy),
+          help: `Open project folder in ${selectedEditor.label} (${selectedEditor.command})`,
+          onPress: view.Handler(() => services.openProjectInEditor(selectedEditor.value)),
+        }),
         ui.button({
           text: "Refresh",
           disabled: isRefreshing,
@@ -738,6 +761,12 @@ function createPanelRenderer(ctx, renderers) {
           }),
         }),
       ]),
+      ...(store.editorAction?.error
+        ? [ui.text(store.editorAction.error, { key: "editor-action-error", size: 11, color: "#f85149", wrap: true })]
+        : []),
+      ...(store.editorAction?.message
+        ? [ui.text(store.editorAction.message, { key: "editor-action-message", size: 11, color: "#3fb950", wrap: true })]
+        : []),
       ui.row({
         w: "full",
         gap: 4,

@@ -59,6 +59,8 @@ The default active page when the panel first opens is **Git**, with **Status** a
   - Lists up to 200 local and 200 remote Git branches via `git for-each-ref`, excluding symbolic `*/HEAD` refs.
   - **`All`**, **`Local`**, and **`Remote`** filter sub-tabs, **`Current`** / **`Remote`** badges, upstream & ahead/behind tracking status, last commit summary, search, and manual **`Fetch`** (`git fetch --prune`).
   - Supports **Switch / Checkout** (creating a local tracking branch for remote branches), **Create** a new branch from `HEAD` (with validation), and **Delete** local branches via destructive confirmation (`git branch -d`, prompting a second confirmation before force deleting unmerged branches with `-D`).
+- **Open in Editor**
+  - Editor selector in the panel header (VS Code, Cursor, Antigravity, OpenIDEA, Zed, VSCodium) with an **`Open in Editor`** button that opens the active workspace folder using the selected editor's CLI command.
 - **Repository link & project version in footer**
   - Displays a quick link to the active workspace's GitHub repository (`owner/repo`) on the left, the active project's version (detected from `package.json`, `plugin.toml`, `Cargo.toml`, `pyproject.toml`, or fallback to the latest Git tag), and the installed plugin version (`Plugin vX.Y.Z`) on the right across all tabs.
 - **About page**

@@ -59,6 +59,8 @@ Halaman default saat panel pertama dibuka adalah **Git** dengan section aktif **
   - Memuat hingga 200 branch lokal dan 200 branch remote via `git for-each-ref`, tanpa menyertakan ref simbolik `*/HEAD`.
   - Sub-tab filter **`All`**, **`Local`**, dan **`Remote`**, badge **`Current`** / **`Remote`**, status upstream & ahead/behind, ringkasan commit terakhir, pencarian, serta tombol **`Fetch`** manual (`git fetch --prune`).
   - Mendukung **Switch / Checkout** (otomatis membuat branch lokal *tracking* untuk branch remote), **Create** branch baru dari `HEAD` (dengan validasi nama), dan **Delete** branch lokal dengan konfirmasi destruktif (`git branch -d`, serta konfirmasi kedua sebelum force delete `-D` untuk branch yang belum ter-merge).
+- **Open in Editor**
+  - Pemilih editor di header panel (VS Code, Cursor, Antigravity, OpenIDEA, Zed, VSCodium) dengan tombol **`Open in Editor`** untuk membuka folder workspace aktif memakai perintah CLI editor yang dipilih.
 - **Tautan repository & versi proyek di footer**
   - Menampilkan tautan cepat ke repository GitHub workspace aktif (`owner/repo`) di kiri, versi proyek aktif (dideteksi dari `package.json`, `plugin.toml`, `Cargo.toml`, `pyproject.toml`, atau fallback ke tag Git terbaru), dan versi plugin terpasang (`Plugin vX.Y.Z`) di kanan pada semua tab.
 - **Halaman About**
