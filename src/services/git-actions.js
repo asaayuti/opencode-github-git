@@ -382,7 +382,7 @@ function createGitActionServices(ctx, services) {
             (pushed
               ? " Warning: this commit is already on a remote branch. Undoing it will rewrite history and require a force push."
               : ""),
-          confirmLabel: "Undo commit",
+          confirmLabel: "Undo last commit",
           cancelLabel: "Cancel",
           destructive: pushed,
         }))

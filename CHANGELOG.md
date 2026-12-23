@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The **Undo last commit** button is now disabled (with clear help text) when the last commit is already pushed to a remote branch or when there is no parent commit to reset to.
+
 ## [1.6.0] - 2026-12-23
 
 ### Added

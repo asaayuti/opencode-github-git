@@ -225,6 +225,8 @@ function getStatusSignature(status) {
     status.branch || "",
     status.detached ? "1" : "0",
     status.initial ? "1" : "0",
+    status.lastCommitPushed ? "1" : "0",
+    status.hasParentCommit ? "1" : "0",
     status.upstream || "",
     ab,
     groups,

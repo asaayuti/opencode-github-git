@@ -257,12 +257,22 @@ function createStatusRenderers(ctx) {
         : stagedCount > 0
           ? `Send commit prompt for ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"}`
           : `Send commit prompt for ${commitChangesCount} ${commitChangesCount === 1 ? "change" : "changes"}`
-    const canUndoCommit = !busy && conflictsCount === 0 && !statusState.initial
+    const lastCommitPushed = Boolean(statusState.lastCommitPushed)
+    const hasParentCommit = statusState.hasParentCommit !== false
+    const canUndoCommit = !busy &&
+      conflictsCount === 0 &&
+      !statusState.initial &&
+      hasParentCommit &&
+      !lastCommitPushed
     const undoCommitHelp = conflictsCount > 0
       ? "Resolve conflicts before undoing a commit"
       : statusState.initial
         ? "No commits yet"
-        : "Undo the last commit (git reset --soft HEAD~1); changes return to Staged"
+        : !hasParentCommit
+          ? "Cannot undo the first commit of the repository"
+          : lastCommitPushed
+            ? "Last commit is already pushed to a remote branch"
+            : "Undo the last commit (git reset --soft HEAD~1); changes return to Staged"
     const summaryText = conflictsCount > 0
       ? `${conflictsCount} ${conflictsCount === 1 ? "conflict" : "conflicts"}`
       : stagedCount > 0
@@ -301,7 +311,7 @@ function createStatusRenderers(ctx) {
           }),
           ui.button({
             key: "git-undo-commit",
-            text: "Undo commit",
+            text: "Undo last commit",
             icon: "arrow-undo-down",
             size: "small",
             variant: "ghost",

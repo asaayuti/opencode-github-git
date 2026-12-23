@@ -65,9 +65,11 @@ function createStatusServices(ctx, services) {
     }
     const repoRoot = topResult.stdout.trim() || dir
 
-    const [statusRes, remotesRes] = await Promise.all([
+    const [statusRes, remotesRes, remoteContainsRes, parentRes] = await Promise.all([
       runGit(repoRoot, ["--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch"]),
       runGit(repoRoot, ["remote"]),
+      runGit(repoRoot, ["branch", "-r", "--contains", "HEAD"]),
+      runGit(repoRoot, ["rev-parse", "--verify", "-q", "HEAD~1"]),
     ])
     if (!statusRes.ok) {
       throw new Error(String(statusRes.stderr || statusRes.error || "Failed to read git status.").trim())
@@ -90,12 +92,17 @@ function createStatusServices(ctx, services) {
       : { ok: false, stdout: "" }
     const githubRepoUrl = remoteUrlRes.ok ? parseGithubRepoUrl(remoteUrlRes.stdout) : null
 
+    const lastCommitPushed = remoteContainsRes.ok && String(remoteContainsRes.stdout || "").trim().length > 0
+    const hasParentCommit = parsed.initial ? false : parentRes.ok
+
     return {
       status: "ready",
       directory: dir,
       repoRoot,
       remoteName,
       githubRepoUrl,
+      lastCommitPushed,
+      hasParentCommit,
       ...parsed,
     }
   }

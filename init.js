@@ -479,6 +479,8 @@
           status.branch || "",
           status.detached ? "1" : "0",
           status.initial ? "1" : "0",
+          status.lastCommitPushed ? "1" : "0",
+          status.hasParentCommit ? "1" : "0",
           status.upstream || "",
           ab,
           groups,
@@ -1596,9 +1598,11 @@
           }
           const repoRoot = topResult.stdout.trim() || dir
 
-          const [statusRes, remotesRes] = await Promise.all([
+          const [statusRes, remotesRes, remoteContainsRes, parentRes] = await Promise.all([
             runGit(repoRoot, ["--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch"]),
             runGit(repoRoot, ["remote"]),
+            runGit(repoRoot, ["branch", "-r", "--contains", "HEAD"]),
+            runGit(repoRoot, ["rev-parse", "--verify", "-q", "HEAD~1"]),
           ])
           if (!statusRes.ok) {
             throw new Error(String(statusRes.stderr || statusRes.error || "Failed to read git status.").trim())
@@ -1621,12 +1625,17 @@
             : { ok: false, stdout: "" }
           const githubRepoUrl = remoteUrlRes.ok ? parseGithubRepoUrl(remoteUrlRes.stdout) : null
 
+          const lastCommitPushed = remoteContainsRes.ok && String(remoteContainsRes.stdout || "").trim().length > 0
+          const hasParentCommit = parsed.initial ? false : parentRes.ok
+
           return {
             status: "ready",
             directory: dir,
             repoRoot,
             remoteName,
             githubRepoUrl,
+            lastCommitPushed,
+            hasParentCommit,
             ...parsed,
           }
         }
@@ -2195,7 +2204,7 @@
                   (pushed
                     ? " Warning: this commit is already on a remote branch. Undoing it will rewrite history and require a force push."
                     : ""),
-                confirmLabel: "Undo commit",
+                confirmLabel: "Undo last commit",
                 cancelLabel: "Cancel",
                 destructive: pushed,
               }))
@@ -4984,12 +4993,22 @@
               : stagedCount > 0
                 ? `Send commit prompt for ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"}`
                 : `Send commit prompt for ${commitChangesCount} ${commitChangesCount === 1 ? "change" : "changes"}`
-          const canUndoCommit = !busy && conflictsCount === 0 && !statusState.initial
+          const lastCommitPushed = Boolean(statusState.lastCommitPushed)
+          const hasParentCommit = statusState.hasParentCommit !== false
+          const canUndoCommit = !busy &&
+            conflictsCount === 0 &&
+            !statusState.initial &&
+            hasParentCommit &&
+            !lastCommitPushed
           const undoCommitHelp = conflictsCount > 0
             ? "Resolve conflicts before undoing a commit"
             : statusState.initial
               ? "No commits yet"
-              : "Undo the last commit (git reset --soft HEAD~1); changes return to Staged"
+              : !hasParentCommit
+                ? "Cannot undo the first commit of the repository"
+                : lastCommitPushed
+                  ? "Last commit is already pushed to a remote branch"
+                  : "Undo the last commit (git reset --soft HEAD~1); changes return to Staged"
           const summaryText = conflictsCount > 0
             ? `${conflictsCount} ${conflictsCount === 1 ? "conflict" : "conflicts"}`
             : stagedCount > 0
@@ -5028,7 +5047,7 @@
                 }),
                 ui.button({
                   key: "git-undo-commit",
-                  text: "Undo commit",
+                  text: "Undo last commit",
                   icon: "arrow-undo-down",
                   size: "small",
                   variant: "ghost",
