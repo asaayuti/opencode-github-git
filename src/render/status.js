@@ -52,6 +52,20 @@ const {
 } = require("../utils")
 const { classifyDiffLine } = require("../parsers")
 
+function shortenDisplayPath(rawPath, maxLength = 58) {
+  const value = String(rawPath || "")
+  if (value.length <= maxLength) return value
+  const slash = value.lastIndexOf("/")
+  const base = slash >= 0 ? value.slice(slash + 1) : value
+  if (base.length >= maxLength - 4) return `…${value.slice(-(maxLength - 1))}`
+  const prefixBudget = maxLength - base.length - 3
+  const prefixSlice = value.slice(0, Math.max(0, prefixBudget))
+  const prefixSlash = prefixSlice.lastIndexOf("/")
+  const prefix = prefixSlash > 0 ? prefixSlice.slice(0, prefixSlash) : prefixSlice
+  if (!prefix) return `…/${base}`
+  return `${prefix}/…/${base}`
+}
+
 function createStatusRenderers(ctx) {
   const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
 
@@ -113,7 +127,8 @@ function createStatusRenderers(ctx) {
   function renderStatusEntryRow(view, entry, groupLabel) {
     const meta = getStatusCodeMeta(entry.code, entry.group)
     const isExpanded = store.expandedDiffKey === entry.key
-    const displayPath = entry.origPath ? `${entry.origPath} → ${entry.path}` : entry.path
+    const fullPath = entry.origPath ? `${entry.origPath} → ${entry.path}` : entry.path
+    const displayPath = shortenDisplayPath(fullPath)
     const isStaged = entry.group === "staged"
     const busy = Boolean(store.gitAction?.busy)
     return ui.frame({
@@ -124,7 +139,7 @@ function createStatusRenderers(ctx) {
       border: "border-weak",
       borderSides: [1, 0, 0, 0],
     }, [
-      ui.row({ gap: 6, align: "center" }, [
+      ui.row({ w: "full", gap: 6, align: "center" }, [
         ui.icon(isExpanded ? "chevron-down" : "chevron-right", { size: 13, color: "text-weak" }),
         ui.text(entry.code, {
           size: 11,
@@ -135,9 +150,10 @@ function createStatusRenderers(ctx) {
         }),
         ui.button({
           text: displayPath,
-          label: `${groupLabel}: ${displayPath} (${meta.label})`,
+          label: `${groupLabel}: ${fullPath} (${meta.label})`,
           help: isExpanded ? "Click to hide diff" : "Click to preview diff",
           minW: 0,
+          shrink: true,
           variant: "ghost",
           onPress: view.Handler(() => services.toggleDiff(entry)),
         }),
@@ -147,7 +163,7 @@ function createStatusRenderers(ctx) {
               ui.iconButton({
                 key: `discard-${entry.key}`,
                 icon: entry.group === "untracked" ? "trash" : "arrow-undo-down",
-                label: entry.group === "untracked" ? `Delete ${displayPath}` : `Discard changes to ${displayPath}`,
+                label: entry.group === "untracked" ? `Delete ${fullPath}` : `Discard changes to ${fullPath}`,
                 help: entry.group === "untracked" ? "Delete untracked file" : "Discard unstaged changes",
                 size: "small",
                 variant: "ghost",
@@ -159,7 +175,7 @@ function createStatusRenderers(ctx) {
         ui.iconButton({
           key: isStaged ? `unstage-${entry.key}` : `stage-${entry.key}`,
           icon: isStaged ? "minus" : "plus",
-          label: isStaged ? `Unstage ${displayPath}` : `Stage ${displayPath}`,
+          label: isStaged ? `Unstage ${fullPath}` : `Stage ${fullPath}`,
           help: isStaged ? "Unstage file" : "Stage file",
           size: "small",
           variant: "ghost",

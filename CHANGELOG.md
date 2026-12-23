@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.2] - 2026-12-24
+
+### Fixed
+- Long file paths in the Status list are shortened in the middle (keeping the file name) and stay left-aligned, so they no longer overlap the status code or push discard/stage action icons off the row; the full path remains in the tooltip.
+
 ## [1.9.1] - 2026-12-23
 
 ### Changed
