@@ -449,6 +449,14 @@ function createPanelRenderer(ctx, renderers) {
       : null
     const footerRepoSlug = footerGithubRepoUrl ? formatGithubRepoSlug(footerGithubRepoUrl) : ""
     const activeRepoInfo = store.repoInfo?.directory === store.activeDir ? store.repoInfo : null
+    const footerIsFork = Boolean(footerGithubRepoUrl && activeRepoInfo?.isFork === true)
+    const footerForkParentSlug = footerIsFork ? (activeRepoInfo?.forkParent?.slug || "") : ""
+    const footerForkRepoSlug = footerIsFork ? (activeRepoInfo?.forkRepo?.slug || "") : ""
+    const footerForkHelp = footerForkRepoSlug && footerForkRepoSlug !== footerRepoSlug
+      ? `Fork remote: ${footerForkRepoSlug}${footerForkParentSlug ? ` (fork of ${footerForkParentSlug})` : ""}`
+      : footerForkParentSlug
+        ? `This repository is a fork of ${footerForkParentSlug}`
+        : "This repository is a fork"
     const footerProjectVersion = activeRepoInfo?.projectVersion
       ? formatVersionLabel(activeRepoInfo.projectVersion)
       : ""
@@ -923,6 +931,25 @@ function createPanelRenderer(ctx, renderers) {
                         }
                       }),
                     }),
+                  ]
+                : []),
+              ...(footerIsFork
+                ? [
+                    ui.frame({
+                      key: "footer-fork-badge",
+                      px: 6,
+                      py: 1,
+                      radius: 10,
+                      border: "#d29922",
+                      borderWidth: 1,
+                    }, [
+                      ui.text("Fork", {
+                        size: 11,
+                        color: "#d29922",
+                        noWrap: true,
+                        help: footerForkHelp,
+                      }),
+                    ]),
                   ]
                 : []),
               ui.spacer({ grow: 1 }),

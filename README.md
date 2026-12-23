@@ -63,6 +63,7 @@ The default active page when the panel first opens is **Git**, with **Status** a
   - Editor selector in the panel header (VS Code, Cursor, Antigravity, OpenIDEA, Zed, VSCodium) with an **`Open in Editor`** button that opens the active workspace folder using the selected editor's CLI command.
 - **Repository link & project version in footer**
   - Displays a quick link to the active workspace's GitHub repository (`owner/repo`) on the left, the active project's version (detected from `package.json`, `plugin.toml`, `Cargo.toml`, `pyproject.toml`, or fallback to the latest Git tag), and the installed plugin version (`Plugin vX.Y.Z`) on the right across all tabs.
+  - Shows a **Fork** badge when the active GitHub repository is a fork (detected via `gh repo view`), including when another configured GitHub remote such as `fork` points to a fork; the parent/fork remote is shown in the badge tooltip.
 - **About page**
   - The plugin version (`vX.Y.Z`), license, requirements, and repository/release/issue links live in **Settings → About → GitHub & Git**.
 - **Auto-refresh**

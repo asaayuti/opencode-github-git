@@ -70,6 +70,72 @@ function createCoreServices(ctx, services) {
     })
   }
 
+  const repoForkCache = new Map()
+  const REPO_FORK_CACHE_TTL = 5 * 60 * 1000
+  const REPO_FORK_FAILURE_TTL = 30 * 1000
+
+  async function loadGithubForkInfo(githubRepoUrl) {
+    const slug = formatGithubRepoSlug(githubRepoUrl || "")
+    if (!slug) return null
+    const now = Date.now()
+    const cached = repoForkCache.get(slug)
+    if (cached && cached.expiresAt > now) return cached.value
+    try {
+      const res = await Process.RunAsync({
+        program: "gh",
+        args: ["repo", "view", slug, "--json", "isFork,parent"],
+        env: { GH_HOST: "github.com", GH_PROMPT_DISABLED: "1" },
+        timeout: 15,
+      })
+      if (!res.ok) {
+        repoForkCache.set(slug, { value: null, expiresAt: now + REPO_FORK_FAILURE_TTL })
+        return null
+      }
+      const data = JSON.parse(res.stdout)
+      const isFork = Boolean(data?.isFork)
+      const parentOwner = data?.parent?.owner?.login || ""
+      const parentName = data?.parent?.name || ""
+      const parentSlug = isFork && parentOwner && parentName ? `${parentOwner}/${parentName}` : ""
+      const value = {
+        slug,
+        isFork,
+        forkParent: parentSlug ? { slug: parentSlug } : null,
+      }
+      repoForkCache.set(slug, { value, expiresAt: now + REPO_FORK_CACHE_TTL })
+      return value
+    } catch {
+      repoForkCache.set(slug, { value: null, expiresAt: now + REPO_FORK_FAILURE_TTL })
+      return null
+    }
+  }
+
+  async function loadWorkspaceForkInfo(repoRoot, githubRepoUrl) {
+    const selectedInfo = githubRepoUrl ? await loadGithubForkInfo(githubRepoUrl) : null
+    if (selectedInfo?.isFork || !repoRoot) return selectedInfo
+    const remotesRes = await runGit(repoRoot, ["remote"])
+    if (!remotesRes.ok) return selectedInfo
+    const names = String(remotesRes.stdout || "")
+      .split(/\r?\n/)
+      .map((name) => name.trim())
+      .filter(Boolean)
+    if (names.length <= 1) return selectedInfo
+    const rank = (name) => (name === "fork" ? 0 : name === "origin" ? 2 : 1)
+    const orderedNames = [...names].sort((a, b) => rank(a) - rank(b))
+    const selectedSlug = formatGithubRepoSlug(githubRepoUrl || "")
+    const seen = new Set(selectedSlug ? [selectedSlug] : [])
+    for (const name of orderedNames) {
+      const urlRes = await runGit(repoRoot, ["remote", "get-url", name])
+      if (!urlRes.ok) continue
+      const url = parseGithubRepoUrl(urlRes.stdout)
+      const slug = formatGithubRepoSlug(url || "")
+      if (!slug || seen.has(slug)) continue
+      seen.add(slug)
+      const info = await loadGithubForkInfo(url)
+      if (info?.isFork) return info
+    }
+    return selectedInfo
+  }
+
   function invalidateDirectoryRequests() {
     runtime.gitReqId += 1
     runtime.statusReqId += 1
@@ -212,19 +278,24 @@ function createCoreServices(ctx, services) {
   async function loadRepoInfo(dir) {
     const topResult = await runGit(dir, ["rev-parse", "--show-toplevel"])
     const repoRoot = topResult.ok ? (topResult.stdout.trim() || dir) : ""
-    const [githubRepoUrl, versionInfo] = await Promise.all([
+    const [github, versionInfo] = await Promise.all([
       (async () => {
-        if (!repoRoot) return null
+        if (!repoRoot) return { url: null, fork: null }
         const upstreamRes = await runGit(repoRoot, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
         const upstream = upstreamRes.ok ? upstreamRes.stdout.trim() : ""
-        return resolveRemoteGithubUrl(repoRoot, upstream)
+        const url = await resolveRemoteGithubUrl(repoRoot, upstream)
+        const fork = await loadWorkspaceForkInfo(repoRoot, url)
+        return { url, fork }
       })(),
       loadProjectVersion(dir, repoRoot),
     ])
     return {
       status: "ready",
       directory: dir,
-      githubRepoUrl,
+      githubRepoUrl: github.url,
+      isFork: github.fork ? github.fork.isFork : null,
+      forkParent: github.fork ? github.fork.forkParent : null,
+      forkRepo: github.fork?.isFork ? { slug: github.fork.slug } : null,
       versionLoaded: true,
       ...versionInfo,
     }
@@ -240,6 +311,9 @@ function createCoreServices(ctx, services) {
         status: "ready",
         directory: "",
         githubRepoUrl: null,
+        isFork: null,
+        forkParent: null,
+        forkRepo: null,
         versionLoaded: true,
         projectVersion: "",
         projectVersionSource: "",
@@ -261,6 +335,9 @@ function createCoreServices(ctx, services) {
       status: "loading",
       directory: dir,
       githubRepoUrl: prev?.githubRepoUrl || null,
+      isFork: prev?.isFork ?? null,
+      forkParent: prev?.forkParent || null,
+      forkRepo: prev?.forkRepo || null,
       versionLoaded: Boolean(prev?.versionLoaded),
       projectVersion: prev?.projectVersion || "",
       projectVersionSource: prev?.projectVersionSource || "",
@@ -283,6 +360,9 @@ function createCoreServices(ctx, services) {
           status: "ready",
           directory: dir,
           githubRepoUrl: prev?.githubRepoUrl || null,
+          isFork: prev?.isFork ?? null,
+          forkParent: prev?.forkParent || null,
+          forkRepo: prev?.forkRepo || null,
           versionLoaded: true,
           projectVersion: "",
           projectVersionSource: "",

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-23
+
+### Added
+- A **Fork** badge in the panel footer distinguishes fork repositories from non-forks, with the parent/fork remote shown in the tooltip. Additional configured GitHub remotes (such as `fork`) are also checked when the selected remote is not itself a fork.
+
 ## [1.7.0] - 2026-12-23
 
 ### Added
