@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-23
+
 ### Added
 - A **Git init** button in Git views when the workspace is not a Git repository yet, sending a `git init` prompt to the active session.
 - The panel footer now shows the current Git branch (`HEAD (detached)` when detached) across all tabs.
