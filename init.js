@@ -6681,6 +6681,10 @@
           const footerProjectVersionHelp = activeRepoInfo?.projectVersion
             ? `Project version from ${activeRepoInfo.projectVersionSource || "project"}: ${activeRepoInfo.projectVersion}`
             : ""
+          const footerPluginVersion = PLUGIN_VERSION ? `Plugin ${formatVersionLabel(PLUGIN_VERSION)}` : "Plugin unknown"
+          const footerPluginVersionHelp = PLUGIN_VERSION
+            ? `Installed plugin version: ${PLUGIN_VERSION}`
+            : "Installed plugin version unknown"
           const showLimitNote = isCodeTab
             ? false
             : isStatusTab
@@ -7089,7 +7093,7 @@
                   ),
                 ]
               : []),
-            ...(footerGithubRepoUrl || footerProjectVersion
+            ...(footerGithubRepoUrl || footerProjectVersion || footerPluginVersion
               ? [
                   ui.row({
                     key: "panel-footer",
@@ -7133,6 +7137,17 @@
                           }),
                         ]
                       : []),
+                    ...(footerProjectVersion && footerPluginVersion
+                      ? [ui.text("·", { size: 11, color: "text-weak", noWrap: true })]
+                      : []),
+                    ui.text(footerPluginVersion, {
+                      key: "footer-plugin-version",
+                      size: 11,
+                      mono: true,
+                      color: "text-weak",
+                      noWrap: true,
+                      help: footerPluginVersionHelp,
+                    }),
                   ]),
                 ]
               : []),

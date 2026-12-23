@@ -60,7 +60,7 @@ The default active page when the panel first opens is **Git**, with **Log** acti
   - **`All`**, **`Local`**, and **`Remote`** filter sub-tabs, **`Current`** / **`Remote`** badges, upstream & ahead/behind tracking status, last commit summary, search, and manual **`Fetch`** (`git fetch --prune`).
   - Supports **Switch / Checkout** (creating a local tracking branch for remote branches), **Create** a new branch from `HEAD` (with validation), and **Delete** local branches via destructive confirmation (`git branch -d`, prompting a second confirmation before force deleting unmerged branches with `-D`).
 - **Repository link & project version in footer**
-  - Displays a quick link to the active workspace's GitHub repository (`owner/repo`) on the left and the active project's version on the right (detected from `package.json`, `plugin.toml`, `Cargo.toml`, `pyproject.toml`, or fallback to the latest Git tag) across all tabs.
+  - Displays a quick link to the active workspace's GitHub repository (`owner/repo`) on the left, the active project's version (detected from `package.json`, `plugin.toml`, `Cargo.toml`, `pyproject.toml`, or fallback to the latest Git tag), and the installed plugin version (`Plugin vX.Y.Z`) on the right across all tabs.
 - **About page**
   - The plugin version (`vX.Y.Z`), license, requirements, and repository/release/issue links live in **Settings → About → GitHub & Git**.
 - **Auto-refresh**

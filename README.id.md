@@ -60,7 +60,7 @@ Halaman default saat panel pertama dibuka adalah **Git** dengan section aktif **
   - Sub-tab filter **`All`**, **`Local`**, dan **`Remote`**, badge **`Current`** / **`Remote`**, status upstream & ahead/behind, ringkasan commit terakhir, pencarian, serta tombol **`Fetch`** manual (`git fetch --prune`).
   - Mendukung **Switch / Checkout** (otomatis membuat branch lokal *tracking* untuk branch remote), **Create** branch baru dari `HEAD` (dengan validasi nama), dan **Delete** branch lokal dengan konfirmasi destruktif (`git branch -d`, serta konfirmasi kedua sebelum force delete `-D` untuk branch yang belum ter-merge).
 - **Tautan repository & versi proyek di footer**
-  - Menampilkan tautan cepat ke repository GitHub workspace aktif (`owner/repo`) di kiri dan versi proyek aktif di kanan (dideteksi dari `package.json`, `plugin.toml`, `Cargo.toml`, `pyproject.toml`, atau fallback ke tag Git terbaru) pada semua tab.
+  - Menampilkan tautan cepat ke repository GitHub workspace aktif (`owner/repo`) di kiri, versi proyek aktif (dideteksi dari `package.json`, `plugin.toml`, `Cargo.toml`, `pyproject.toml`, atau fallback ke tag Git terbaru), dan versi plugin terpasang (`Plugin vX.Y.Z`) di kanan pada semua tab.
 - **Halaman About**
   - Versi plugin (`vX.Y.Z`), lisensi, prasyarat, serta tautan repository/releases/issues tersedia di **Settings → About → GitHub & Git**.
 - **Auto-refresh**
