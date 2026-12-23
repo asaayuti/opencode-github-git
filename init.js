@@ -345,6 +345,7 @@
           isFork: null,
           forkParent: null,
           forkRepo: null,
+          forkRemoteName: "",
           versionLoaded: false,
           projectVersion: "",
           projectVersionSource: "",
@@ -457,6 +458,17 @@
         return url.slice("https://github.com/".length)
       }
 
+      function resolvePushRemoteName(status, repoInfo) {
+        const remotes = Array.isArray(status?.remotes) ? status.remotes : []
+        const isValid = (name) => Boolean(name) && (remotes.length === 0 || remotes.includes(name))
+        if (isValid(status?.pushRemoteName)) return status.pushRemoteName
+        if (isValid(repoInfo?.forkRemoteName)) return repoInfo.forkRemoteName
+        if (isValid("fork") && remotes.includes("fork") && status?.remoteName !== "fork") return "fork"
+        if (isValid(status?.remoteName)) return status.remoteName
+        if (remotes.length > 0) return remotes.includes("origin") ? "origin" : remotes[0]
+        return ""
+      }
+
       function getStatusCodeMeta(code, group) {
         if (group === "conflicts") return STATUS_CODE_META.U
         if (group === "untracked") return STATUS_CODE_META["??"]
@@ -527,6 +539,7 @@
         isSemverVersion,
         getActionRunMeta,
         getStatusCodeMeta,
+        resolvePushRemoteName,
         findStatusEntryByKey,
         getStatusSignature,
         getDiffSignature,
@@ -1105,7 +1118,7 @@
             if (!slug || seen.has(slug)) continue
             seen.add(slug)
             const info = await loadGithubForkInfo(url)
-            if (info?.isFork) return info
+            if (info?.isFork) return { ...info, remoteName: name }
           }
           return selectedInfo
         }
@@ -1281,6 +1294,7 @@
             isFork: github.fork ? github.fork.isFork : null,
             forkParent: github.fork ? github.fork.forkParent : null,
             forkRepo: github.fork?.isFork ? { slug: github.fork.slug } : null,
+            forkRemoteName: github.fork?.isFork ? (github.fork.remoteName || "") : "",
             versionLoaded: true,
             ...versionInfo,
           }
@@ -1302,6 +1316,7 @@
               isFork: null,
               forkParent: null,
               forkRepo: null,
+              forkRemoteName: "",
               versionLoaded: true,
               projectVersion: "",
               projectVersionSource: "",
@@ -1329,6 +1344,7 @@
             isFork: prev?.isFork ?? null,
             forkParent: prev?.forkParent || null,
             forkRepo: prev?.forkRepo || null,
+            forkRemoteName: prev?.forkRemoteName || "",
             versionLoaded: Boolean(prev?.versionLoaded),
             projectVersion: prev?.projectVersion || "",
             projectVersionSource: prev?.projectVersionSource || "",
@@ -1357,6 +1373,7 @@
                 isFork: prev?.isFork ?? null,
                 forkParent: prev?.forkParent || null,
                 forkRepo: prev?.forkRepo || null,
+                forkRemoteName: prev?.forkRemoteName || "",
                 versionLoaded: true,
                 projectVersion: "",
                 projectVersionSource: "",
@@ -1725,16 +1742,31 @@
             ? remotesRes.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
             : []
           let remoteName = ""
+          let upstreamRemote = ""
           if (parsed.upstream) {
             const slash = parsed.upstream.indexOf("/")
-            remoteName = slash > 0 ? parsed.upstream.slice(0, slash) : ""
+            upstreamRemote = slash > 0 ? parsed.upstream.slice(0, slash) : ""
+            remoteName = upstreamRemote
           }
           if (!remoteName && remotes.length > 0) {
             remoteName = remotes.includes("origin") ? "origin" : remotes[0]
           }
-          const remoteUrlRes = remoteName
-            ? await runGit(repoRoot, ["remote", "get-url", remoteName])
-            : { ok: false, stdout: "" }
+          const [branchPushRemoteRes, pushDefaultRemoteRes, remoteUrlRes] = await Promise.all([
+            parsed.branch
+              ? runGit(repoRoot, ["config", "--get", `branch.${parsed.branch}.pushRemote`])
+              : Promise.resolve({ ok: false, stdout: "" }),
+            runGit(repoRoot, ["config", "--get", "remote.pushDefault"]),
+            remoteName
+              ? runGit(repoRoot, ["remote", "get-url", remoteName])
+              : Promise.resolve({ ok: false, stdout: "" }),
+          ])
+          const validRemote = (raw) => {
+            const name = String(raw || "").trim()
+            return name && name !== "." && remotes.includes(name) ? name : ""
+          }
+          const configuredPushRemote = validRemote(branchPushRemoteRes.ok ? branchPushRemoteRes.stdout : "") ||
+            validRemote(pushDefaultRemoteRes.ok ? pushDefaultRemoteRes.stdout : "")
+          const pushRemoteName = configuredPushRemote || validRemote(upstreamRemote)
           const githubRepoUrl = remoteUrlRes.ok ? parseGithubRepoUrl(remoteUrlRes.stdout) : null
 
           const lastCommitPushed = remoteContainsRes.ok && String(remoteContainsRes.stdout || "").trim().length > 0
@@ -1745,6 +1777,8 @@
             directory: dir,
             repoRoot,
             remoteName,
+            remotes,
+            pushRemoteName,
             githubRepoUrl,
             lastCommitPushed,
             hasParentCommit,
@@ -1963,6 +1997,7 @@
         createEmptyStashState,
         createEmptyCodeState,
         isValidBranchName,
+        resolvePushRemoteName,
         findStatusEntryByKey,
         getStatusSignature,
         getDiffSignature,
@@ -2103,23 +2138,27 @@
             changed.Fire()
             return
           }
+          const repoInfo = store.repoInfo?.directory === store.activeDir ? store.repoInfo : null
+          const pushRemoteName = resolvePushRemoteName(statusState, repoInfo)
           if (statusState.detached || !statusState.branch) {
             store.gitAction = { busy: false, kind: null, error: "Cannot push from a detached HEAD.", message: null }
             changed.Fire()
             return
           }
-          if (!statusState.remoteName) {
+          if (!pushRemoteName) {
             store.gitAction = { busy: false, kind: null, error: "No Git remote configured.", message: null }
             changed.Fire()
             return
           }
           const settingUpstream = !statusState.upstream
-          const remoteName = statusState.remoteName
+          const upstreamRemote = statusState.upstream ? statusState.upstream.slice(0, statusState.upstream.indexOf("/")) : ""
           const branch = statusState.branch
           const aheadCount = statusState.aheadBehind?.ahead || 0
           const pushInstruction = settingUpstream
-            ? `push branch \`${branch}\` to remote \`${remoteName}\` and set upstream (\`git push -u ${remoteName} ${branch}\`)`
-            : `push branch \`${branch}\`${aheadCount > 0 ? ` (${aheadCount} ${aheadCount === 1 ? "commit" : "commits"} ahead)` : ""} to \`${statusState.upstream}\` (\`git push\`)`
+            ? `push branch \`${branch}\` to remote \`${pushRemoteName}\` and set upstream (\`git push -u ${pushRemoteName} ${branch}\`)`
+            : pushRemoteName !== upstreamRemote
+              ? `push branch \`${branch}\`${aheadCount > 0 ? ` (${aheadCount} ${aheadCount === 1 ? "commit" : "commits"} ahead)` : ""} to remote \`${pushRemoteName}\` (\`git push ${pushRemoteName} ${branch}\`)`
+              : `push branch \`${branch}\`${aheadCount > 0 ? ` (${aheadCount} ${aheadCount === 1 ? "commit" : "commits"} ahead)` : ""} to \`${statusState.upstream}\` (\`git push\`)`
           const groups = statusState.groups || {}
           const stagedEntries = groups.staged || []
           const unstagedEntries = groups.unstaged || []
@@ -4909,6 +4948,7 @@
         isValidBranchName,
         getActionRunMeta,
         getStatusCodeMeta,
+        resolvePushRemoteName,
       } = __require("src/utils.js")
       const { classifyDiffLine } = __require("src/parsers.js")
 
@@ -5051,12 +5091,17 @@
           const canCommit = !busy && conflictsCount === 0 && commitChangesCount > 0
           const aheadCount = statusState.aheadBehind?.ahead || 0
           const hasUpstream = Boolean(statusState.upstream)
-          const upToDate = hasUpstream && Boolean(statusState.aheadBehind) && aheadCount === 0
+          const pushRemoteName = resolvePushRemoteName(statusState, activeRepoInfo)
+          const upstreamRemote = statusState.upstream ? statusState.upstream.slice(0, statusState.upstream.indexOf("/")) : ""
+          const upToDate = hasUpstream &&
+            Boolean(statusState.aheadBehind) &&
+            aheadCount === 0 &&
+            (!pushRemoteName || pushRemoteName === upstreamRemote)
           const canPush = !busy &&
             !statusState.initial &&
             !statusState.detached &&
             Boolean(statusState.branch) &&
-            Boolean(statusState.remoteName) &&
+            Boolean(pushRemoteName) &&
             conflictsCount === 0 &&
             (!upToDate || commitChangesCount > 0)
           const showRelease = Boolean(activeRepoInfo?.hasPluginToml)
@@ -5091,8 +5136,8 @@
                       : `Send release prompt for ${formatVersionLabel(currentReleaseVersion)} (SemVer, changelog, tag, release, update; no extra confirmation)`
           const pushLabel = isSendingPush
             ? "Sending…"
-            : aheadCount > 0
-              ? `Push ↑${aheadCount}`
+            : pushRemoteName
+              ? (aheadCount > 0 ? `Push ↑${aheadCount} → ${pushRemoteName}` : `Push → ${pushRemoteName}`)
               : "Push"
           const pushHelp = conflictsCount > 0
             ? "Resolve conflicts before pushing"
@@ -5100,17 +5145,21 @@
               ? "No commits to push yet"
               : statusState.detached || !statusState.branch
                 ? "Cannot push from a detached HEAD"
-                : !statusState.remoteName
+                : !pushRemoteName
                   ? "No Git remote configured"
                   : commitChangesCount > 0
                     ? hasUpstream
-                      ? `Send commit & push prompt to session (${statusState.upstream})`
-                      : `Send commit & push prompt to session (set upstream ${statusState.remoteName}/${statusState.branch})`
+                      ? pushRemoteName === upstreamRemote
+                        ? `Send commit & push prompt to session (${statusState.upstream})`
+                        : `Send commit & push prompt to session (${pushRemoteName}/${statusState.branch})`
+                      : `Send commit & push prompt to session (set upstream ${pushRemoteName}/${statusState.branch})`
                     : upToDate
                       ? "Already up to date with upstream"
                       : hasUpstream
-                        ? `Send push prompt to session (${statusState.upstream})`
-                        : `Send push prompt to session (set upstream ${statusState.remoteName}/${statusState.branch})`
+                        ? pushRemoteName === upstreamRemote
+                          ? `Send push prompt to session (${statusState.upstream})`
+                          : `Send push prompt to session (${pushRemoteName})`
+                        : `Send push prompt to session (set upstream ${pushRemoteName}/${statusState.branch})`
           const commitHelp = conflictsCount > 0
             ? "Resolve conflicts before committing"
             : commitChangesCount === 0

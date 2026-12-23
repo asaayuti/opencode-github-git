@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A **Git init** button in Git views when the workspace is not a Git repository yet, sending a `git init` prompt to the active session.
 - The panel footer now shows the current Git branch (`HEAD (detached)` when detached) across all tabs.
 
+### Fixed
+- The **Push** action now selects the correct remote (`branch.<name>.pushRemote`, `remote.pushDefault`, upstream, detected fork remote, then `origin`) and shows the target remote on the button/help text, avoiding pushes to an unwritable upstream remote when a `fork` remote is configured.
+
 ## [1.8.0] - 2026-12-23
 
 ### Added

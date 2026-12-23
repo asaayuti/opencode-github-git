@@ -48,6 +48,7 @@ const {
   isValidBranchName,
   getActionRunMeta,
   getStatusCodeMeta,
+  resolvePushRemoteName,
 } = require("../utils")
 const { classifyDiffLine } = require("../parsers")
 
@@ -190,12 +191,17 @@ function createStatusRenderers(ctx) {
     const canCommit = !busy && conflictsCount === 0 && commitChangesCount > 0
     const aheadCount = statusState.aheadBehind?.ahead || 0
     const hasUpstream = Boolean(statusState.upstream)
-    const upToDate = hasUpstream && Boolean(statusState.aheadBehind) && aheadCount === 0
+    const pushRemoteName = resolvePushRemoteName(statusState, activeRepoInfo)
+    const upstreamRemote = statusState.upstream ? statusState.upstream.slice(0, statusState.upstream.indexOf("/")) : ""
+    const upToDate = hasUpstream &&
+      Boolean(statusState.aheadBehind) &&
+      aheadCount === 0 &&
+      (!pushRemoteName || pushRemoteName === upstreamRemote)
     const canPush = !busy &&
       !statusState.initial &&
       !statusState.detached &&
       Boolean(statusState.branch) &&
-      Boolean(statusState.remoteName) &&
+      Boolean(pushRemoteName) &&
       conflictsCount === 0 &&
       (!upToDate || commitChangesCount > 0)
     const showRelease = Boolean(activeRepoInfo?.hasPluginToml)
@@ -230,8 +236,8 @@ function createStatusRenderers(ctx) {
                 : `Send release prompt for ${formatVersionLabel(currentReleaseVersion)} (SemVer, changelog, tag, release, update; no extra confirmation)`
     const pushLabel = isSendingPush
       ? "Sending…"
-      : aheadCount > 0
-        ? `Push ↑${aheadCount}`
+      : pushRemoteName
+        ? (aheadCount > 0 ? `Push ↑${aheadCount} → ${pushRemoteName}` : `Push → ${pushRemoteName}`)
         : "Push"
     const pushHelp = conflictsCount > 0
       ? "Resolve conflicts before pushing"
@@ -239,17 +245,21 @@ function createStatusRenderers(ctx) {
         ? "No commits to push yet"
         : statusState.detached || !statusState.branch
           ? "Cannot push from a detached HEAD"
-          : !statusState.remoteName
+          : !pushRemoteName
             ? "No Git remote configured"
             : commitChangesCount > 0
               ? hasUpstream
-                ? `Send commit & push prompt to session (${statusState.upstream})`
-                : `Send commit & push prompt to session (set upstream ${statusState.remoteName}/${statusState.branch})`
+                ? pushRemoteName === upstreamRemote
+                  ? `Send commit & push prompt to session (${statusState.upstream})`
+                  : `Send commit & push prompt to session (${pushRemoteName}/${statusState.branch})`
+                : `Send commit & push prompt to session (set upstream ${pushRemoteName}/${statusState.branch})`
               : upToDate
                 ? "Already up to date with upstream"
                 : hasUpstream
-                  ? `Send push prompt to session (${statusState.upstream})`
-                  : `Send push prompt to session (set upstream ${statusState.remoteName}/${statusState.branch})`
+                  ? pushRemoteName === upstreamRemote
+                    ? `Send push prompt to session (${statusState.upstream})`
+                    : `Send push prompt to session (${pushRemoteName})`
+                  : `Send push prompt to session (set upstream ${pushRemoteName}/${statusState.branch})`
     const commitHelp = conflictsCount > 0
       ? "Resolve conflicts before committing"
       : commitChangesCount === 0

@@ -29,6 +29,7 @@ const {
   createEmptyStashState,
   createEmptyCodeState,
   isValidBranchName,
+  resolvePushRemoteName,
   findStatusEntryByKey,
   getStatusSignature,
   getDiffSignature,
@@ -169,23 +170,27 @@ function createGitActionServices(ctx, services) {
       changed.Fire()
       return
     }
+    const repoInfo = store.repoInfo?.directory === store.activeDir ? store.repoInfo : null
+    const pushRemoteName = resolvePushRemoteName(statusState, repoInfo)
     if (statusState.detached || !statusState.branch) {
       store.gitAction = { busy: false, kind: null, error: "Cannot push from a detached HEAD.", message: null }
       changed.Fire()
       return
     }
-    if (!statusState.remoteName) {
+    if (!pushRemoteName) {
       store.gitAction = { busy: false, kind: null, error: "No Git remote configured.", message: null }
       changed.Fire()
       return
     }
     const settingUpstream = !statusState.upstream
-    const remoteName = statusState.remoteName
+    const upstreamRemote = statusState.upstream ? statusState.upstream.slice(0, statusState.upstream.indexOf("/")) : ""
     const branch = statusState.branch
     const aheadCount = statusState.aheadBehind?.ahead || 0
     const pushInstruction = settingUpstream
-      ? `push branch \`${branch}\` to remote \`${remoteName}\` and set upstream (\`git push -u ${remoteName} ${branch}\`)`
-      : `push branch \`${branch}\`${aheadCount > 0 ? ` (${aheadCount} ${aheadCount === 1 ? "commit" : "commits"} ahead)` : ""} to \`${statusState.upstream}\` (\`git push\`)`
+      ? `push branch \`${branch}\` to remote \`${pushRemoteName}\` and set upstream (\`git push -u ${pushRemoteName} ${branch}\`)`
+      : pushRemoteName !== upstreamRemote
+        ? `push branch \`${branch}\`${aheadCount > 0 ? ` (${aheadCount} ${aheadCount === 1 ? "commit" : "commits"} ahead)` : ""} to remote \`${pushRemoteName}\` (\`git push ${pushRemoteName} ${branch}\`)`
+        : `push branch \`${branch}\`${aheadCount > 0 ? ` (${aheadCount} ${aheadCount === 1 ? "commit" : "commits"} ahead)` : ""} to \`${statusState.upstream}\` (\`git push\`)`
     const groups = statusState.groups || {}
     const stagedEntries = groups.staged || []
     const unstagedEntries = groups.unstaged || []

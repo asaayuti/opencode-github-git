@@ -80,16 +80,31 @@ function createStatusServices(ctx, services) {
       ? remotesRes.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
       : []
     let remoteName = ""
+    let upstreamRemote = ""
     if (parsed.upstream) {
       const slash = parsed.upstream.indexOf("/")
-      remoteName = slash > 0 ? parsed.upstream.slice(0, slash) : ""
+      upstreamRemote = slash > 0 ? parsed.upstream.slice(0, slash) : ""
+      remoteName = upstreamRemote
     }
     if (!remoteName && remotes.length > 0) {
       remoteName = remotes.includes("origin") ? "origin" : remotes[0]
     }
-    const remoteUrlRes = remoteName
-      ? await runGit(repoRoot, ["remote", "get-url", remoteName])
-      : { ok: false, stdout: "" }
+    const [branchPushRemoteRes, pushDefaultRemoteRes, remoteUrlRes] = await Promise.all([
+      parsed.branch
+        ? runGit(repoRoot, ["config", "--get", `branch.${parsed.branch}.pushRemote`])
+        : Promise.resolve({ ok: false, stdout: "" }),
+      runGit(repoRoot, ["config", "--get", "remote.pushDefault"]),
+      remoteName
+        ? runGit(repoRoot, ["remote", "get-url", remoteName])
+        : Promise.resolve({ ok: false, stdout: "" }),
+    ])
+    const validRemote = (raw) => {
+      const name = String(raw || "").trim()
+      return name && name !== "." && remotes.includes(name) ? name : ""
+    }
+    const configuredPushRemote = validRemote(branchPushRemoteRes.ok ? branchPushRemoteRes.stdout : "") ||
+      validRemote(pushDefaultRemoteRes.ok ? pushDefaultRemoteRes.stdout : "")
+    const pushRemoteName = configuredPushRemote || validRemote(upstreamRemote)
     const githubRepoUrl = remoteUrlRes.ok ? parseGithubRepoUrl(remoteUrlRes.stdout) : null
 
     const lastCommitPushed = remoteContainsRes.ok && String(remoteContainsRes.stdout || "").trim().length > 0
@@ -100,6 +115,8 @@ function createStatusServices(ctx, services) {
       directory: dir,
       repoRoot,
       remoteName,
+      remotes,
+      pushRemoteName,
       githubRepoUrl,
       lastCommitPushed,
       hasParentCommit,

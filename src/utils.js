@@ -91,6 +91,7 @@ function createEmptyRepoInfo(directory) {
     isFork: null,
     forkParent: null,
     forkRepo: null,
+    forkRemoteName: "",
     versionLoaded: false,
     projectVersion: "",
     projectVersionSource: "",
@@ -203,6 +204,17 @@ function formatGithubRepoSlug(url) {
   return url.slice("https://github.com/".length)
 }
 
+function resolvePushRemoteName(status, repoInfo) {
+  const remotes = Array.isArray(status?.remotes) ? status.remotes : []
+  const isValid = (name) => Boolean(name) && (remotes.length === 0 || remotes.includes(name))
+  if (isValid(status?.pushRemoteName)) return status.pushRemoteName
+  if (isValid(repoInfo?.forkRemoteName)) return repoInfo.forkRemoteName
+  if (isValid("fork") && remotes.includes("fork") && status?.remoteName !== "fork") return "fork"
+  if (isValid(status?.remoteName)) return status.remoteName
+  if (remotes.length > 0) return remotes.includes("origin") ? "origin" : remotes[0]
+  return ""
+}
+
 function getStatusCodeMeta(code, group) {
   if (group === "conflicts") return STATUS_CODE_META.U
   if (group === "untracked") return STATUS_CODE_META["??"]
@@ -273,6 +285,7 @@ module.exports = {
   isSemverVersion,
   getActionRunMeta,
   getStatusCodeMeta,
+  resolvePushRemoteName,
   findStatusEntryByKey,
   getStatusSignature,
   getDiffSignature,

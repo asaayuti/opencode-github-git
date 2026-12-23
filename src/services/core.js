@@ -131,7 +131,7 @@ function createCoreServices(ctx, services) {
       if (!slug || seen.has(slug)) continue
       seen.add(slug)
       const info = await loadGithubForkInfo(url)
-      if (info?.isFork) return info
+      if (info?.isFork) return { ...info, remoteName: name }
     }
     return selectedInfo
   }
@@ -307,6 +307,7 @@ function createCoreServices(ctx, services) {
       isFork: github.fork ? github.fork.isFork : null,
       forkParent: github.fork ? github.fork.forkParent : null,
       forkRepo: github.fork?.isFork ? { slug: github.fork.slug } : null,
+      forkRemoteName: github.fork?.isFork ? (github.fork.remoteName || "") : "",
       versionLoaded: true,
       ...versionInfo,
     }
@@ -328,6 +329,7 @@ function createCoreServices(ctx, services) {
         isFork: null,
         forkParent: null,
         forkRepo: null,
+        forkRemoteName: "",
         versionLoaded: true,
         projectVersion: "",
         projectVersionSource: "",
@@ -355,6 +357,7 @@ function createCoreServices(ctx, services) {
       isFork: prev?.isFork ?? null,
       forkParent: prev?.forkParent || null,
       forkRepo: prev?.forkRepo || null,
+      forkRemoteName: prev?.forkRemoteName || "",
       versionLoaded: Boolean(prev?.versionLoaded),
       projectVersion: prev?.projectVersion || "",
       projectVersionSource: prev?.projectVersionSource || "",
@@ -383,6 +386,7 @@ function createCoreServices(ctx, services) {
           isFork: prev?.isFork ?? null,
           forkParent: prev?.forkParent || null,
           forkRepo: prev?.forkRepo || null,
+          forkRemoteName: prev?.forkRemoteName || "",
           versionLoaded: true,
           projectVersion: "",
           projectVersionSource: "",
