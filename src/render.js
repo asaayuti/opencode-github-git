@@ -13,7 +13,7 @@ const {
   MAX_ISSUE_LABELS,
   SEARCH_URL,
   ISSUES_SEARCH_URL,
-  SECTIONS,
+  PAGES,
   ACTIONS_SCOPES,
   RELEASES_SCOPES,
   BRANCHES_SCOPES,
@@ -1473,10 +1473,73 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
     ]
   }
 
+  function activateSection(id) {
+    const page = PAGES.find((candidate) => candidate.sections.some((section) => section.id === id))
+    if (page) {
+      store.activePage = page.id
+      store.lastSectionByPage = {
+        ...(store.lastSectionByPage || {}),
+        [page.id]: id,
+      }
+    }
+    store.activeSection = id
+    store.visible = PAGE_SIZE
+    onSectionChange?.()
+    if (id === "code") {
+      const dir = resolveDirectory()
+      if (dir !== store.activeDir || store.codeState.status === "idle") {
+        services.refreshCode(dir)
+        return
+      }
+      services.refreshCode(dir, { silent: true })
+    } else if (id === "status") {
+      const dir = resolveDirectory()
+      if (dir !== store.activeDir || store.statusState.status === "idle") {
+        services.refreshStatus(dir)
+        return
+      }
+    } else if (id === "git") {
+      const dir = resolveDirectory()
+      if (dir !== store.activeDir || store.gitState.status === "idle") {
+        services.refreshGit(dir)
+        return
+      }
+    } else if (id === "actions") {
+      const dir = resolveDirectory()
+      if (dir !== store.activeDir || store.actionsState.status === "idle") {
+        services.refreshActions(dir)
+        return
+      }
+    } else if (id === "releases") {
+      const dir = resolveDirectory()
+      if (dir !== store.activeDir || store.releasesState.status === "idle") {
+        services.refreshReleases(dir)
+        return
+      }
+    } else if (id === "branches") {
+      const dir = resolveDirectory()
+      if (dir !== store.activeDir || store.branchesState.status === "idle") {
+        services.refreshBranches(dir)
+        return
+      }
+    } else if (id === "issues") {
+      if (store.issueState.status === "idle") {
+        services.refreshIssues()
+        return
+      }
+    } else if (store.state.status === "idle") {
+      services.refresh()
+      return
+    }
+    changed.Fire()
+  }
+
   function renderPanel(view) {
     const { state, issueState, statusState, stashState, gitState, branchesState, actionsState, releasesState, activeSection } = store
     const codeState = store.codeState
     const codeFileState = store.codeFileState
+    const activePage = PAGES.find((page) => page.id === store.activePage) || PAGES[0]
+    const visibleSections = activePage.sections
     const isCodeTab = activeSection === "code"
     const isGitTab = activeSection === "git"
     const isBranchesTab = activeSection === "branches"
@@ -2095,12 +2158,39 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
         px: 4,
         py: 4,
         align: "center",
+        fill: "surface-1",
+        border: "border-weak",
+        borderWidth: 1,
+        radius: 8,
+      }, PAGES.map((page) => {
+        const isActive = activePage.id === page.id
+        return ui.button({
+          key: `page-${page.id}`,
+          text: page.label,
+          icon: page.icon,
+          size: "small",
+          grow: 1,
+          pressed: isActive,
+          variant: isActive ? "neutral" : "ghost-muted",
+          onPress: view.Handler(() => {
+            if (store.activePage === page.id) return
+            const target = store.lastSectionByPage?.[page.id] || page.defaultSection
+            activateSection(target)
+          }),
+        })
+      })),
+      ui.row({
+        w: "full",
+        gap: 4,
+        px: 4,
+        py: 4,
+        align: "center",
         wrap: true,
         fill: "surface-1",
         border: "border-weak",
         borderWidth: 1,
         radius: 8,
-      }, SECTIONS.map(({ id, label }) => {
+      }, visibleSections.map(({ id, label }) => {
         const count = id === "code"
           ? (codeReady ? matchingCodeEntries.length : null)
           : id === "prs"
@@ -2123,58 +2213,7 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
           grow: 1,
           pressed: activeSection === id,
           variant: activeSection === id ? "neutral" : "ghost-muted",
-          onPress: view.Handler(() => {
-            store.activeSection = id
-            store.visible = PAGE_SIZE
-            onSectionChange?.()
-            if (id === "code") {
-              const dir = resolveDirectory()
-              if (dir !== store.activeDir || store.codeState.status === "idle") {
-                services.refreshCode(dir)
-                return
-              }
-              services.refreshCode(dir, { silent: true })
-            } else if (id === "status") {
-              const dir = resolveDirectory()
-              if (dir !== store.activeDir || store.statusState.status === "idle") {
-                services.refreshStatus(dir)
-                return
-              }
-            } else if (id === "git") {
-              const dir = resolveDirectory()
-              if (dir !== store.activeDir || store.gitState.status === "idle") {
-                services.refreshGit(dir)
-                return
-              }
-            } else if (id === "actions") {
-              const dir = resolveDirectory()
-              if (dir !== store.activeDir || store.actionsState.status === "idle") {
-                services.refreshActions(dir)
-                return
-              }
-            } else if (id === "releases") {
-              const dir = resolveDirectory()
-              if (dir !== store.activeDir || store.releasesState.status === "idle") {
-                services.refreshReleases(dir)
-                return
-              }
-            } else if (id === "branches") {
-              const dir = resolveDirectory()
-              if (dir !== store.activeDir || store.branchesState.status === "idle") {
-                services.refreshBranches(dir)
-                return
-              }
-            } else if (id === "issues") {
-              if (store.issueState.status === "idle") {
-                services.refreshIssues()
-                return
-              }
-            } else if (store.state.status === "idle") {
-              services.refresh()
-              return
-            }
-            changed.Fire()
-          }),
+          onPress: view.Handler(() => activateSection(id)),
         })
       })),
       ...(isCodeTab && codeFileState?.path

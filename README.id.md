@@ -18,7 +18,12 @@ opencode plugin add github:asaayuti/opencode-github-git
 
 ## Fitur
 
-Panel **GitHub & Git** memiliki delapan section pada switcher atas dengan urutan **`Code | Git Log | Status | Issues | PR | Actions | Releases | Branches`** (saat panel pertama dibuka, section aktif default adalah **`Git Log`**):
+Panel **GitHub & Git** memiliki switcher atas **`Git | GitHub`** dengan tab section di bawahnya:
+
+- **Git:** **`Code | Git Log | Status | Branches`**
+- **GitHub:** **`Issues | PR | Actions | Releases`**
+
+Halaman default saat panel pertama dibuka adalah **Git** dengan section aktif **Git Log**; setiap halaman mengingat section terakhirnya saat berpindah antara Git dan GitHub.
 
 - **Code**
   - Menjelajahi working tree repositori lokal dari root Git (file tracked ditambah file untracked yang tidak di-ignore, tanpa file terhapus dan `.git`).

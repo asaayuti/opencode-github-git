@@ -33,16 +33,33 @@ const GIT_BRANCH_FORMAT = `%(HEAD)${GIT_FIELD_SEP}%(refname)${GIT_FIELD_SEP}%(re
 const GIT_STASH_FORMAT = `%gd${GIT_FIELD_SEP}%h${GIT_FIELD_SEP}%aI${GIT_FIELD_SEP}%s${GIT_RECORD_SEP}`
 const STASH_REF_RE = /^stash@\{\d+\}$/
 const GIT_ENV = { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }
-const SECTIONS = [
-  { id: "code", label: "Code" },
-  { id: "git", label: "Git Log" },
-  { id: "status", label: "Status" },
-  { id: "issues", label: "Issues" },
-  { id: "prs", label: "PR" },
-  { id: "actions", label: "Actions" },
-  { id: "releases", label: "Releases" },
-  { id: "branches", label: "Branches" },
+const PAGES = [
+  {
+    id: "git",
+    label: "Git",
+    icon: "branch",
+    defaultSection: "git",
+    sections: [
+      { id: "code", label: "Code" },
+      { id: "git", label: "Git Log" },
+      { id: "status", label: "Status" },
+      { id: "branches", label: "Branches" },
+    ],
+  },
+  {
+    id: "github",
+    label: "GitHub",
+    icon: "github",
+    defaultSection: "issues",
+    sections: [
+      { id: "issues", label: "Issues" },
+      { id: "prs", label: "PR" },
+      { id: "actions", label: "Actions" },
+      { id: "releases", label: "Releases" },
+    ],
+  },
 ]
+const SECTIONS = PAGES.flatMap((page) => page.sections)
 const BRANCHES_SCOPES = [
   { id: "all", label: "All" },
   { id: "local", label: "Local" },
@@ -189,6 +206,7 @@ module.exports = {
   GIT_STASH_FORMAT,
   STASH_REF_RE,
   GIT_ENV,
+  PAGES,
   SECTIONS,
   ACTIONS_SCOPES,
   RELEASES_SCOPES,

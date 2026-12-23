@@ -64,6 +64,8 @@ module.exports = plugin.defineWindow((ctx) => {
     stashDiffState: { ref: null, status: "idle" },
     expandedReleaseTag: null,
     releaseDetails: {},
+    activePage: "git",
+    lastSectionByPage: { git: "git", github: "issues" },
     activeSection: "git",
     selectedTab: "open",
     issueScope: "open",

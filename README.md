@@ -18,7 +18,12 @@ opencode plugin add github:asaayuti/opencode-github-git
 
 ## Features
 
-The **GitHub & Git** panel provides eight sections in the top switcher in the order **`Code | Git Log | Status | Issues | PR | Actions | Releases | Branches`** (the default active section when the panel first opens is **`Git Log`**):
+The **GitHub & Git** panel has a top switcher **`Git | GitHub`** with section tabs underneath:
+
+- **Git:** **`Code | Git Log | Status | Branches`**
+- **GitHub:** **`Issues | PR | Actions | Releases`**
+
+The default active page when the panel first opens is **Git**, with **Git Log** active; each page remembers its last active section when switching between Git and GitHub.
 
 - **Code**
   - Browses the local repository working tree from the Git root (tracked files plus untracked non-ignored files, excluding deleted files and `.git`).
