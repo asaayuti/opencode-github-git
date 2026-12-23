@@ -1055,15 +1055,14 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
     const groups = statusState.groups || {}
     const stagedEntries = groups.staged || []
     const unstagedEntries = groups.unstaged || []
-    const untrackedEntries = groups.untracked || []
     const conflictEntries = groups.conflicts || []
     if (conflictEntries.length > 0) {
       store.gitAction = { busy: false, kind: null, error: "Resolve conflicts before committing.", message: null }
       changed.Fire()
       return
     }
-    const totalChanges = stagedEntries.length + unstagedEntries.length + untrackedEntries.length
-    if (totalChanges === 0) {
+    const trackedChanges = stagedEntries.length + unstagedEntries.length
+    if (trackedChanges === 0) {
       store.gitAction = { busy: false, kind: null, error: "No changes to commit.", message: null }
       changed.Fire()
       return
@@ -1071,10 +1070,7 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
     const useStaged = stagedEntries.length > 0
     const fileLines = (useStaged
       ? stagedEntries.map((entry) => `- ${entry.code} ${entry.origPath ? `${entry.origPath} -> ${entry.path}` : entry.path}`)
-      : [
-          ...unstagedEntries.map((entry) => `- ${entry.code} ${entry.path}`),
-          ...untrackedEntries.map((entry) => `- ?? ${entry.path}`),
-        ]
+      : unstagedEntries.map((entry) => `- ${entry.code} ${entry.path}`)
     ).slice(0, 50)
     const prompt = useStaged
       ? [
@@ -1084,7 +1080,7 @@ function createDataServices({ Process, Workspace, Composer, Sessions, Server, La
           ...fileLines,
         ].join("\n")
       : [
-          `In ${dir}, review the current Git changes (git status and git diff), stage the relevant changes, write a concise commit message, and run git commit. Do NOT push.`,
+          `In ${dir}, review the current tracked Git changes (git diff), stage only the listed changed files (do not stage untracked files), write a concise commit message, and run git commit. Do NOT push.`,
           "",
           "Changed files:",
           ...fileLines,

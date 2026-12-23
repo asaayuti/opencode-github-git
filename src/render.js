@@ -417,7 +417,8 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
     const untrackedCount = statusState.groups?.untracked?.length || 0
     const conflictsCount = statusState.groups?.conflicts?.length || 0
     const totalChanges = stagedCount + unstagedCount + untrackedCount
-    const canCommit = !busy && conflictsCount === 0 && totalChanges > 0
+    const commitChangesCount = stagedCount + unstagedCount
+    const canCommit = !busy && conflictsCount === 0 && commitChangesCount > 0
     const aheadCount = statusState.aheadBehind?.ahead || 0
     const hasUpstream = Boolean(statusState.upstream)
     const upToDate = hasUpstream && Boolean(statusState.aheadBehind) && aheadCount === 0
@@ -474,11 +475,11 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
               : `Send push prompt to session (set upstream ${statusState.remoteName}/${statusState.branch})`
     const commitHelp = conflictsCount > 0
       ? "Resolve conflicts before committing"
-      : totalChanges === 0
+      : commitChangesCount === 0
         ? "No changes to commit"
         : stagedCount > 0
           ? `Send commit prompt for ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"}`
-          : `Send commit prompt for ${totalChanges} ${totalChanges === 1 ? "change" : "changes"}`
+          : `Send commit prompt for ${commitChangesCount} ${commitChangesCount === 1 ? "change" : "changes"}`
     const canUndoCommit = !busy && conflictsCount === 0 && !statusState.initial
     const undoCommitHelp = conflictsCount > 0
       ? "Resolve conflicts before undoing a commit"
@@ -489,11 +490,13 @@ function createRenderer({ ui, System, search, branchInput, stashInput, changed, 
       ? `${conflictsCount} ${conflictsCount === 1 ? "conflict" : "conflicts"}`
       : stagedCount > 0
         ? `${stagedCount} staged`
-        : totalChanges > 0
-          ? `${totalChanges} unstaged`
-          : aheadCount > 0
-            ? `${aheadCount} ahead`
-            : "Ready"
+        : unstagedCount > 0
+          ? `${unstagedCount} unstaged`
+          : untrackedCount > 0
+            ? `${untrackedCount} untracked`
+            : aheadCount > 0
+              ? `${aheadCount} ahead`
+              : "Ready"
     return [
       ui.col({
         key: "status-commit-box",
