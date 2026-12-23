@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The panel footer now shows the current Git branch (`HEAD (detached)` when detached) across all tabs.
+
 ## [1.8.0] - 2026-12-23
 
 ### Added

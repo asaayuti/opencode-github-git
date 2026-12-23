@@ -62,7 +62,7 @@ Halaman default saat panel pertama dibuka adalah **Git** dengan section aktif **
 - **Open in Editor**
   - Pemilih editor di header panel (VS Code, Cursor, Antigravity, OpenIDEA, Zed, VSCodium) dengan tombol **`Open in Editor`** untuk membuka folder workspace aktif memakai perintah CLI editor yang dipilih.
 - **Tautan repository & versi proyek di footer**
-  - Menampilkan tautan cepat ke repository GitHub workspace aktif (`owner/repo`) di kiri, versi proyek aktif (dideteksi dari `package.json`, `plugin.toml`, `Cargo.toml`, `pyproject.toml`, atau fallback ke tag Git terbaru), dan versi plugin terpasang (`Plugin vX.Y.Z`) di kanan pada semua tab.
+  - Menampilkan tautan cepat ke repository GitHub workspace aktif (`owner/repo`) dan branch saat ini (`HEAD (detached)` bila detached) di kiri, versi proyek aktif (dideteksi dari `package.json`, `plugin.toml`, `Cargo.toml`, `pyproject.toml`, atau fallback ke tag Git terbaru), dan versi plugin terpasang (`Plugin vX.Y.Z`) di kanan pada semua tab.
   - Menampilkan badge **Fork** saat repository GitHub aktif merupakan fork (dideteksi lewat `gh repo view`), termasuk bila remote GitHub lain seperti `fork` mengarah ke fork; repository induk/remote fork ditampilkan di tooltip badge.
 - **Halaman About**
   - Versi plugin (`vX.Y.Z`), lisensi, prasyarat, serta tautan repository/releases/issues tersedia di **Settings → About → GitHub & Git**.

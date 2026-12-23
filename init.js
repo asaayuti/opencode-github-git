@@ -339,6 +339,9 @@
           status: "idle",
           directory: directory || "",
           githubRepoUrl: null,
+          branch: "",
+          detached: false,
+          initial: false,
           isFork: null,
           forkParent: null,
           forkRepo: null,
@@ -1249,7 +1252,7 @@
         async function loadRepoInfo(dir) {
           const topResult = await runGit(dir, ["rev-parse", "--show-toplevel"])
           const repoRoot = topResult.ok ? (topResult.stdout.trim() || dir) : ""
-          const [github, versionInfo] = await Promise.all([
+          const [github, branchInfo, versionInfo] = await Promise.all([
             (async () => {
               if (!repoRoot) return { url: null, fork: null }
               const upstreamRes = await runGit(repoRoot, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
@@ -1258,12 +1261,23 @@
               const fork = await loadWorkspaceForkInfo(repoRoot, url)
               return { url, fork }
             })(),
+            (async () => {
+              if (!repoRoot) return { branch: "", detached: false, initial: false }
+              const [symbolicRes, headRes] = await Promise.all([
+                runGit(repoRoot, ["symbolic-ref", "--short", "-q", "HEAD"]),
+                runGit(repoRoot, ["rev-parse", "--verify", "-q", "HEAD"]),
+              ])
+              const branch = symbolicRes.ok ? symbolicRes.stdout.trim() : ""
+              const initial = !headRes.ok
+              return { branch, detached: !branch && !initial, initial }
+            })(),
             loadProjectVersion(dir, repoRoot),
           ])
           return {
             status: "ready",
             directory: dir,
             githubRepoUrl: github.url,
+            ...branchInfo,
             isFork: github.fork ? github.fork.isFork : null,
             forkParent: github.fork ? github.fork.forkParent : null,
             forkRepo: github.fork?.isFork ? { slug: github.fork.slug } : null,
@@ -1282,6 +1296,9 @@
               status: "ready",
               directory: "",
               githubRepoUrl: null,
+              branch: "",
+              detached: false,
+              initial: false,
               isFork: null,
               forkParent: null,
               forkRepo: null,
@@ -1306,6 +1323,9 @@
             status: "loading",
             directory: dir,
             githubRepoUrl: prev?.githubRepoUrl || null,
+            branch: prev?.branch || "",
+            detached: Boolean(prev?.detached),
+            initial: Boolean(prev?.initial),
             isFork: prev?.isFork ?? null,
             forkParent: prev?.forkParent || null,
             forkRepo: prev?.forkRepo || null,
@@ -1331,6 +1351,9 @@
                 status: "ready",
                 directory: dir,
                 githubRepoUrl: prev?.githubRepoUrl || null,
+                branch: prev?.branch || "",
+                detached: Boolean(prev?.detached),
+                initial: Boolean(prev?.initial),
                 isFork: prev?.isFork ?? null,
                 forkParent: prev?.forkParent || null,
                 forkRepo: prev?.forkRepo || null,
@@ -6890,6 +6913,24 @@
             : footerForkParentSlug
               ? `This repository is a fork of ${footerForkParentSlug}`
               : "This repository is a fork"
+          const footerBranchInfo =
+            statusState.status === "ready" && statusState.directory === store.activeDir
+              ? { branch: statusState.branch || "", detached: Boolean(statusState.detached), initial: Boolean(statusState.initial) }
+              : branchesState.status === "ready" && branchesState.directory === store.activeDir
+                ? { branch: branchesState.currentBranch || "", detached: Boolean(branchesState.detached), initial: Boolean(branchesState.initial) }
+                : gitState.status === "ready" && gitState.directory === store.activeDir
+                  ? { branch: gitState.branch || "", detached: !gitState.branch, initial: false }
+                  : activeRepoInfo && typeof activeRepoInfo.branch === "string"
+                    ? { branch: activeRepoInfo.branch, detached: Boolean(activeRepoInfo.detached), initial: Boolean(activeRepoInfo.initial) }
+                    : null
+          const footerBranchLabel = footerBranchInfo
+            ? (footerBranchInfo.detached ? "HEAD (detached)" : footerBranchInfo.branch)
+            : ""
+          const footerBranchHelp = footerBranchInfo?.detached
+            ? "Current branch: HEAD (detached)"
+            : footerBranchInfo?.initial
+              ? `Current branch: ${footerBranchLabel} (no commits yet)`
+              : `Current branch: ${footerBranchLabel}`
           const footerProjectVersion = activeRepoInfo?.projectVersion
             ? formatVersionLabel(activeRepoInfo.projectVersion)
             : ""
@@ -7383,6 +7424,19 @@
                               help: footerForkHelp,
                             }),
                           ]),
+                        ]
+                      : []),
+                    ...(footerBranchLabel
+                      ? [
+                          ui.icon("branch", { size: 12, color: "text-weak" }),
+                          ui.text(footerBranchLabel, {
+                            key: "footer-branch",
+                            size: 11,
+                            mono: true,
+                            color: "text-weak",
+                            noWrap: true,
+                            help: footerBranchHelp,
+                          }),
                         ]
                       : []),
                     ui.spacer({ grow: 1 }),

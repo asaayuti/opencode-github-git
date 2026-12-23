@@ -278,7 +278,7 @@ function createCoreServices(ctx, services) {
   async function loadRepoInfo(dir) {
     const topResult = await runGit(dir, ["rev-parse", "--show-toplevel"])
     const repoRoot = topResult.ok ? (topResult.stdout.trim() || dir) : ""
-    const [github, versionInfo] = await Promise.all([
+    const [github, branchInfo, versionInfo] = await Promise.all([
       (async () => {
         if (!repoRoot) return { url: null, fork: null }
         const upstreamRes = await runGit(repoRoot, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
@@ -287,12 +287,23 @@ function createCoreServices(ctx, services) {
         const fork = await loadWorkspaceForkInfo(repoRoot, url)
         return { url, fork }
       })(),
+      (async () => {
+        if (!repoRoot) return { branch: "", detached: false, initial: false }
+        const [symbolicRes, headRes] = await Promise.all([
+          runGit(repoRoot, ["symbolic-ref", "--short", "-q", "HEAD"]),
+          runGit(repoRoot, ["rev-parse", "--verify", "-q", "HEAD"]),
+        ])
+        const branch = symbolicRes.ok ? symbolicRes.stdout.trim() : ""
+        const initial = !headRes.ok
+        return { branch, detached: !branch && !initial, initial }
+      })(),
       loadProjectVersion(dir, repoRoot),
     ])
     return {
       status: "ready",
       directory: dir,
       githubRepoUrl: github.url,
+      ...branchInfo,
       isFork: github.fork ? github.fork.isFork : null,
       forkParent: github.fork ? github.fork.forkParent : null,
       forkRepo: github.fork?.isFork ? { slug: github.fork.slug } : null,
@@ -311,6 +322,9 @@ function createCoreServices(ctx, services) {
         status: "ready",
         directory: "",
         githubRepoUrl: null,
+        branch: "",
+        detached: false,
+        initial: false,
         isFork: null,
         forkParent: null,
         forkRepo: null,
@@ -335,6 +349,9 @@ function createCoreServices(ctx, services) {
       status: "loading",
       directory: dir,
       githubRepoUrl: prev?.githubRepoUrl || null,
+      branch: prev?.branch || "",
+      detached: Boolean(prev?.detached),
+      initial: Boolean(prev?.initial),
       isFork: prev?.isFork ?? null,
       forkParent: prev?.forkParent || null,
       forkRepo: prev?.forkRepo || null,
@@ -360,6 +377,9 @@ function createCoreServices(ctx, services) {
           status: "ready",
           directory: dir,
           githubRepoUrl: prev?.githubRepoUrl || null,
+          branch: prev?.branch || "",
+          detached: Boolean(prev?.detached),
+          initial: Boolean(prev?.initial),
           isFork: prev?.isFork ?? null,
           forkParent: prev?.forkParent || null,
           forkRepo: prev?.forkRepo || null,

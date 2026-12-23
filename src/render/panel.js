@@ -457,6 +457,24 @@ function createPanelRenderer(ctx, renderers) {
       : footerForkParentSlug
         ? `This repository is a fork of ${footerForkParentSlug}`
         : "This repository is a fork"
+    const footerBranchInfo =
+      statusState.status === "ready" && statusState.directory === store.activeDir
+        ? { branch: statusState.branch || "", detached: Boolean(statusState.detached), initial: Boolean(statusState.initial) }
+        : branchesState.status === "ready" && branchesState.directory === store.activeDir
+          ? { branch: branchesState.currentBranch || "", detached: Boolean(branchesState.detached), initial: Boolean(branchesState.initial) }
+          : gitState.status === "ready" && gitState.directory === store.activeDir
+            ? { branch: gitState.branch || "", detached: !gitState.branch, initial: false }
+            : activeRepoInfo && typeof activeRepoInfo.branch === "string"
+              ? { branch: activeRepoInfo.branch, detached: Boolean(activeRepoInfo.detached), initial: Boolean(activeRepoInfo.initial) }
+              : null
+    const footerBranchLabel = footerBranchInfo
+      ? (footerBranchInfo.detached ? "HEAD (detached)" : footerBranchInfo.branch)
+      : ""
+    const footerBranchHelp = footerBranchInfo?.detached
+      ? "Current branch: HEAD (detached)"
+      : footerBranchInfo?.initial
+        ? `Current branch: ${footerBranchLabel} (no commits yet)`
+        : `Current branch: ${footerBranchLabel}`
     const footerProjectVersion = activeRepoInfo?.projectVersion
       ? formatVersionLabel(activeRepoInfo.projectVersion)
       : ""
@@ -950,6 +968,19 @@ function createPanelRenderer(ctx, renderers) {
                         help: footerForkHelp,
                       }),
                     ]),
+                  ]
+                : []),
+              ...(footerBranchLabel
+                ? [
+                    ui.icon("branch", { size: 12, color: "text-weak" }),
+                    ui.text(footerBranchLabel, {
+                      key: "footer-branch",
+                      size: 11,
+                      mono: true,
+                      color: "text-weak",
+                      noWrap: true,
+                      help: footerBranchHelp,
+                    }),
                   ]
                 : []),
               ui.spacer({ grow: 1 }),
