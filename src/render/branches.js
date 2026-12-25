@@ -308,10 +308,24 @@ function createBranchRenderers(ctx) {
   }
 
   function renderBranchHeaderActions(view) {
-    const branch = activeBranch()
-    if (!branch) return []
+    const state = store.branchesState
     const busy = Boolean(store.branchAction?.busy)
-    return [
+    const actions = []
+    if (state.status === "ready" && !state.initial) {
+      actions.push(ui.button({
+        key: "branch-create-header",
+        text: "New branch",
+        icon: "plus",
+        size: "small",
+        variant: "ghost",
+        disabled: busy,
+        help: "Create a new branch from HEAD and switch to it",
+        onPress: view.Handler(services.promptCreateBranch),
+      }))
+    }
+    const branch = activeBranch()
+    if (!branch) return actions
+    actions.push(
       ui.button({
         key: "branch-merge-master",
         text: "Merge to master",
@@ -331,7 +345,8 @@ function createBranchRenderers(ctx) {
         help: `Switch to "${MAIN_BRANCH}" and delete active branch "${branch}" (with confirmation)`,
         onPress: view.Handler(services.deleteActiveBranch),
       }),
-    ]
+    )
+    return actions
   }
 
   return { renderBranchesSection, renderCreateBranchBar, renderBranchRows, renderBranchHeaderActions }

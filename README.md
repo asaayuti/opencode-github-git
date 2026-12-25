@@ -27,8 +27,9 @@ The default active page when the panel first opens is **Git**, with **Status** a
 
 - **Branch switcher**
   - Global branch picker in the panel header is visible on every tab and switches the active branch (`git switch`, creating a local tracking branch for remote branches).
+  - A **`New branch`** button next to the branch picker (visible whenever branches are loaded) opens a name prompt and creates a new branch from HEAD, switching to it.
   - When the active branch is not `master`, a **`Merge to master`** button next to the branch picker places a merge prompt for the current branch into the composer (falling back to a new draft when no session is active), ready to run with Enter.
-  - A **`Delete branch`** button next to the branch picker deletes the active branch after confirmation by switching to `master` first and running `git branch -d` (with a second confirmation before force deleting unmerged branches).
+  - A **`Delete branch`** button next to the branch picker deletes the active branch after confirmation by switching to `master` first (or detaching HEAD at `master` when `master` is checked out in another worktree) and running `git branch -d` (with a second confirmation before force deleting unmerged branches).
   - **Status**, **Log**, **Code** (including the currently open file), and the **Branches** section refresh to match the newly checked-out branch; switch errors appear below the header.
 - **Code**
   - Browses the local repository working tree from the Git root (tracked files plus untracked non-ignored files, excluding deleted files and `.git`).

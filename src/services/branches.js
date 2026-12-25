@@ -360,6 +360,50 @@ function createBranchServices(ctx, services) {
     })
   }
 
+  function promptCreateBranch() {
+    if (store.branchAction?.busy || store.branchesState.status !== "ready") return
+    if (!Dialog?.PromptAsync) {
+      store.branchAction = {
+        busy: false,
+        error: "Branch name prompt is unavailable — use Git → Log → Branches to create a branch.",
+        message: null,
+      }
+      changed.Fire()
+      return
+    }
+    const state = store.branchesState
+    const actionDir = store.activeDir
+    const source = state.detached ? "detached HEAD" : state.currentBranch ? `"${state.currentBranch}"` : "HEAD"
+    task.spawn(async () => {
+      let rawName = null
+      try {
+        rawName = await Dialog.PromptAsync({
+          title: "Create new branch",
+          body: `Creates a new branch from ${source} and switches to it.`,
+          placeholder: "New branch name (from HEAD)",
+          confirmLabel: "Create branch",
+          cancelLabel: "Cancel",
+        })
+      } catch {
+        rawName = null
+      }
+      if (rawName === null || rawName === undefined) return
+      if (store.activeDir !== actionDir || store.branchAction?.busy) return
+      if (store.branchesState.status !== "ready") return
+      const name = String(rawName).trim()
+      if (!isValidBranchName(name)) {
+        store.branchAction = {
+          busy: false,
+          error: "Invalid branch name. Avoid spaces, leading '-', '..', '@{', or special characters.",
+          message: null,
+        }
+        changed.Fire()
+        return
+      }
+      createBranch(name)
+    })
+  }
+
   function deleteBranch(branch) {
     if (!branch || branch.scope !== "local" || branch.isCurrent || store.branchAction?.busy) return
     if (store.branchesState.status !== "ready") return
@@ -473,7 +517,7 @@ function createBranchServices(ctx, services) {
       try {
         confirmed = Boolean(await Dialog.ConfirmAsync({
           title: "Delete active branch?",
-          body: `This will switch to "${MAIN_BRANCH}" and delete local branch "${name}". Unmerged branches will prompt again before force deleting.`,
+          body: `This will switch to "${MAIN_BRANCH}" (detaching HEAD at "${MAIN_BRANCH}" if it is checked out in another worktree) and delete local branch "${name}". Unmerged branches will prompt again before force deleting.`,
           confirmLabel: "Delete branch",
           cancelLabel: "Cancel",
           destructive: true,
@@ -485,14 +529,26 @@ function createBranchServices(ctx, services) {
       store.branchAction = { busy: true, error: null, message: null }
       changed.Fire()
       let switched = false
+      let detachedInstead = false
       try {
         const switchRes = await runGit(dir, ["switch", MAIN_BRANCH], 30)
         if (store.activeDir !== actionDir) return
         if (!switchRes.ok) {
           const detail = String(switchRes.stderr || switchRes.stdout || switchRes.error || `Could not switch to ${MAIN_BRANCH}.`).trim()
-          store.branchAction = { busy: false, error: detail.slice(0, 500), message: null }
-          changed.Fire()
-          return
+          if (!/already (?:used by worktree|checked out)/i.test(detail)) {
+            store.branchAction = { busy: false, error: detail.slice(0, 500), message: null }
+            changed.Fire()
+            return
+          }
+          const detachRes = await runGit(dir, ["switch", "--detach", MAIN_BRANCH], 30)
+          if (store.activeDir !== actionDir) return
+          if (!detachRes.ok) {
+            const detachDetail = String(detachRes.stderr || detachRes.stdout || detachRes.error || `Could not detach HEAD at ${MAIN_BRANCH}.`).trim()
+            store.branchAction = { busy: false, error: detachDetail.slice(0, 500), message: null }
+            changed.Fire()
+            return
+          }
+          detachedInstead = true
         }
         switched = true
         let deleteRes = await runGit(dir, ["branch", "-d", "--", name], 30)
@@ -523,7 +579,9 @@ function createBranchServices(ctx, services) {
             store.branchAction = {
               busy: false,
               error: null,
-              message: `Switched to ${MAIN_BRANCH}; kept branch ${name} because it is not fully merged.`,
+              message: detachedInstead
+                ? `Detached HEAD at ${MAIN_BRANCH} (checked out in another worktree); kept branch ${name} because it is not fully merged.`
+                : `Switched to ${MAIN_BRANCH}; kept branch ${name} because it is not fully merged.`,
             }
             refreshAfterSwitchChange(actionDir)
             changed.Fire()
@@ -537,10 +595,13 @@ function createBranchServices(ctx, services) {
           const detail = String(deleteRes.stderr || deleteRes.stdout || deleteRes.error || "Could not delete branch.").trim()
           store.branchAction = { busy: false, error: detail.slice(0, 500), message: null }
         } else {
+          const verb = forced ? "force deleted" : "deleted"
           store.branchAction = {
             busy: false,
             error: null,
-            message: `Switched to ${MAIN_BRANCH} and ${forced ? "force deleted" : "deleted"} branch ${name}.`,
+            message: detachedInstead
+              ? `Detached HEAD at ${MAIN_BRANCH} (checked out in another worktree) and ${verb} branch ${name}.`
+              : `Switched to ${MAIN_BRANCH} and ${verb} branch ${name}.`,
           }
         }
       } catch (error) {
@@ -612,7 +673,7 @@ function createBranchServices(ctx, services) {
     )
   }
 
-  return { loadBranchesData, refreshBranches, fetchBranchesRemote, runBranchAction, checkoutBranch, createBranch, deleteBranch, deleteActiveBranch, mergeToMaster }
+  return { loadBranchesData, refreshBranches, fetchBranchesRemote, runBranchAction, checkoutBranch, createBranch, promptCreateBranch, deleteBranch, deleteActiveBranch, mergeToMaster }
 }
 
 module.exports = {

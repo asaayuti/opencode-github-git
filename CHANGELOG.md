@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-26
+
+### Added
+- **New branch** button in the panel header next to the branch picker: prompts for a branch name, creates it from HEAD, switches to it, and refreshes branches/status/log/code across tabs.
+
+### Fixed
+- **Delete branch** now works in a linked worktree when `master` is already checked out in another worktree: instead of failing on `git switch master`, it detaches HEAD at `master` and then deletes the branch.
+
 ## [1.11.0] - 2026-12-25
 
 ### Added
