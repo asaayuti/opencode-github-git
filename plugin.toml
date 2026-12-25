@@ -1,6 +1,6 @@
 id = "opencode-github-git"
 name = "GitHub & Git"
-version = "1.10.0"
+version = "1.11.0"
 contract = "1.22"
 entry = "init.js"
 description = "Browse local repository files, inspect local/remote git logs, manage branches (switch/create/delete) and git status (inline diffs, stage/discard, commit/push/release prompts), and browse authored GitHub issues, PRs, Actions runs, and Releases."

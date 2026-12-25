@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-25
+
+### Added
+- **Merge to master** button next to the branch picker when the active branch is not `master`: places a merge prompt for the current branch into the composer (falling back to a new draft) for review before running.
+- **Delete branch** button next to the branch picker to delete the active non-`master` branch after confirmation: switches to `master`, runs `git branch -d`, and asks for a second confirmation before force deleting an unmerged branch.
+
 ## [1.10.0] - 2026-12-25
 
 ### Added
