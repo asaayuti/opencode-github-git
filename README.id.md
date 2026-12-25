@@ -25,13 +25,16 @@ Panel **GitHub & Git** memiliki switcher atas **`Git | GitHub`** dengan tab sect
 
 Halaman default saat panel pertama dibuka adalah **Git** dengan section aktif **Status**; setiap halaman mengingat section terakhirnya saat berpindah antara Git dan GitHub.
 
+- **Branch switcher**
+  - Pemilih branch global di header panel tampil di semua tab dan mengganti branch aktif (`git switch`, atau membuat branch lokal *tracking* untuk branch remote).
+  - **Status**, **Log**, **Code** (termasuk file yang sedang dibuka), dan section **Branches** ikut me-refresh ke branch yang baru; error saat switch tampil di bawah header.
 - **Code**
   - Menjelajahi working tree repositori lokal dari root Git (file tracked ditambah file untracked yang tidak di-ignore, tanpa file terhapus dan `.git`).
   - Daftar alfabetis dengan folder di atas, filter pencarian, paginasi **Show more**, breadcrumb yang bisa diklik + tombol **Back**, dan indikator branch aktif.
   - Klik file untuk membuka pratinjau read-only dengan nomor baris (maksimal 400 baris, 400 karakter per baris, 256 KiB; file biner terdeteksi dan pratinjau yang terpotong menampilkan catatan).
 - **Log** (Git Log + Branches)
   - Menampilkan hingga 200 commit terbaru untuk scope **`Local`** dan **`Remote`**.
-  - Baris ringkasan menampilkan nama repo, branch aktif, ref remote, serta status sinkronisasi (`ahead`/`behind`), ditambah pemilih branch untuk melihat riwayat commit branch lokal maupun remote mana pun.
+  - Baris ringkasan menampilkan nama repo, branch aktif, ref remote, serta status sinkronisasi (`ahead`/`behind`).
   - Section **`Branches`** yang bisa diciutkan/dibentangkan di atas daftar commit: memuat hingga 200 branch lokal dan 200 branch remote via `git for-each-ref` (tanpa ref simbolik `*/HEAD`), dengan sub-tab filter **`All`**, **`Local`**, dan **`Remote`**, badge **`Current`** / **`Remote`**, status upstream & ahead/behind, ringkasan commit terakhir, dan pencarian.
   - Mendukung **Switch / Checkout** (otomatis membuat branch lokal *tracking* untuk branch remote), **Create** branch baru dari `HEAD` (dengan validasi nama), dan **Delete** branch lokal dengan konfirmasi destruktif (`git branch -d`, serta konfirmasi kedua sebelum force delete `-D` untuk branch yang belum ter-merge).
   - Pencarian memfilter commit sekaligus branch.
@@ -59,8 +62,8 @@ Halaman default saat panel pertama dibuka adalah **Git** dengan section aktif **
   - Memuat hingga 50 rilis terbaru dari repository GitHub workspace aktif lewat `gh release list --repo <owner/repo>`.
   - Sub-tab filter **`All`**, **`Latest`**, **`Draft`**, dan **`Prerelease`**, chip badge status, serta pencarian berdasarkan tag, nama, atau status.
   - Klik baris rilis untuk membuka/menutup pratinjau *release notes* inline (`gh release view`) lengkap dengan tombol **`Open on GitHub`**.
-- **Open in Editor**
-  - Pemilih editor di header panel (VS Code, Cursor, Antigravity, OpenIDEA, Zed, VSCodium) dengan tombol **`Open in Editor`** untuk membuka folder workspace aktif memakai perintah CLI editor yang dipilih.
+- **Open in**
+  - Tombol split native di header panel: tombol utama membuka workspace aktif di aplikasi yang terakhir dipilih, sedangkan chevron menampilkan daftar aplikasi terpasang dan **Copy path**.
 - **Tautan repository & versi proyek di footer**
   - Menampilkan tautan cepat ke repository GitHub workspace aktif (`owner/repo`) dan branch saat ini (`HEAD (detached)` bila detached) di kiri, versi proyek aktif (dideteksi dari `package.json`, `plugin.toml`, `Cargo.toml`, `pyproject.toml`, atau fallback ke tag Git terbaru), dan versi plugin terpasang (`Plugin vX.Y.Z`) di kanan pada semua tab.
   - Menampilkan badge **Fork** saat repository GitHub aktif merupakan fork (dideteksi lewat `gh repo view`), termasuk bila remote GitHub lain seperti `fork` mengarah ke fork; repository induk/remote fork ditampilkan di tooltip badge.

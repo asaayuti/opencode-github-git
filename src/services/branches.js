@@ -53,6 +53,15 @@ function createBranchServices(ctx, services) {
   const syncRepoInfo = (...args) => services.syncRepoInfo(...args)
   const refreshStatus = (...args) => services.refreshStatus(...args)
   const refreshGit = (...args) => services.refreshGit(...args)
+  const refreshCode = (...args) => services.refreshCode(...args)
+  const loadCodeFile = (...args) => services.loadCodeFile(...args)
+
+  function refreshCodeAfterBranchChange(dir) {
+    if (store.codeState.status === "idle" || store.codeState.status === "no-workspace") return
+    refreshCode(dir)
+    const openFile = store.codeFileState?.path || null
+    if (openFile) loadCodeFile(openFile)
+  }
 
   async function loadBranchesData(dir) {
     const topResult = await runGit(dir, ["rev-parse", "--show-toplevel"])
@@ -116,17 +125,6 @@ function createBranchServices(ctx, services) {
     }
   }
 
-  function reconcileBranchFilter(nextState, dir) {
-    const filter = store.gitBranchFilter
-    if (!filter) return
-    const branches = [...(nextState.local || []), ...(nextState.remote || [])]
-    if (branches.some((branch) => branch.refname === filter)) return
-    store.gitBranchFilter = ""
-    if (store.gitState.status !== "idle") {
-      refreshGit(dir, { silent: true })
-    }
-  }
-
   function refreshBranches(targetDir, options) {
     const silent = Boolean(options?.silent)
     const dir = resolveDirectory(targetDir)
@@ -157,7 +155,6 @@ function createBranchServices(ctx, services) {
         if (reqId !== runtime.branchesReqId) return
         runtime.branchesInFlight = false
         store.branchesState = next
-        reconcileBranchFilter(next, dir)
         syncRepoInfo(dir, next.githubRepoUrl)
       } catch (error) {
         if (reqId !== runtime.branchesReqId) return
@@ -200,7 +197,6 @@ function createBranchServices(ctx, services) {
         if (reqId !== runtime.branchesReqId) return
         runtime.branchesInFlight = false
         store.branchesState = next
-        reconcileBranchFilter(next, store.branchesState.directory || dir)
         syncRepoInfo(store.branchesState.directory || dir, next.githubRepoUrl)
         if (store.gitState.status !== "idle") {
           refreshGit(store.branchesState.directory || dir, { silent: true })
@@ -240,15 +236,15 @@ function createBranchServices(ctx, services) {
         }
         const message = options?.onSuccess ? (options.onSuccess(res) || null) : null
         store.branchAction = { busy: false, error: null, message }
-        if (options?.clearFilter || (options?.clearFilterRef && store.gitBranchFilter === options.clearFilterRef)) {
-          store.gitBranchFilter = ""
-        }
         refreshBranches(actionDir, { silent: true })
         if (store.statusState.status !== "idle") {
           refreshStatus(actionDir, { silent: true })
         }
         if (store.gitState.status !== "idle") {
           refreshGit(actionDir, { silent: true })
+        }
+        if (options?.refreshCode) {
+          refreshCodeAfterBranchChange(actionDir)
         }
       } catch (error) {
         if (store.activeDir !== actionDir) return
@@ -275,19 +271,19 @@ function createBranchServices(ctx, services) {
         if (existingLocal.isCurrent) return
         runBranchAction(["switch", targetLocal], {
           onSuccess: () => `Switched to ${targetLocal}.`,
-          clearFilter: true,
+          refreshCode: true,
         })
         return
       }
       runBranchAction(["switch", "--track", name], {
         onSuccess: () => `Checked out ${targetLocal} tracking ${name}.`,
-        clearFilter: true,
+        refreshCode: true,
       })
       return
     }
     runBranchAction(["switch", name], {
       onSuccess: () => `Switched to ${name}.`,
-      clearFilter: true,
+      refreshCode: true,
     })
   }
 
@@ -336,7 +332,6 @@ function createBranchServices(ctx, services) {
           branchInput?.SetText?.("")
         } catch {}
         store.branchAction = { busy: false, error: null, message: `Created and switched to ${name}.` }
-        store.gitBranchFilter = ""
         refreshBranches(actionDir, { silent: true })
         if (store.statusState.status !== "idle") {
           refreshStatus(actionDir, { silent: true })
@@ -344,6 +339,7 @@ function createBranchServices(ctx, services) {
         if (store.gitState.status !== "idle") {
           refreshGit(actionDir, { silent: true })
         }
+        refreshCodeAfterBranchChange(actionDir)
       } catch (error) {
         if (store.activeDir !== actionDir) return
         store.branchAction = {
@@ -387,7 +383,6 @@ function createBranchServices(ctx, services) {
       if (!confirmed || store.activeDir !== actionDir || store.branchAction?.busy) return
       runBranchAction(["branch", "-d", "--", name], {
         onSuccess: () => `Deleted branch ${name}.`,
-        clearFilterRef: branch.refname,
         onError: async (detail, errDir) => {
           if (!/not fully merged/i.test(detail)) return false
           let forceConfirmed = false
@@ -420,7 +415,6 @@ function createBranchServices(ctx, services) {
             return true
           }
           store.branchAction = { busy: false, error: null, message: `Force deleted branch ${name}.` }
-          if (store.gitBranchFilter === branch.refname) store.gitBranchFilter = ""
           refreshBranches(errDir, { silent: true })
           if (store.gitState.status !== "idle") {
             refreshGit(errDir, { silent: true })

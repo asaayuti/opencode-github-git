@@ -122,14 +122,6 @@
         { value: "updatedAt", label: "Updated" },
         { value: "createdAt", label: "Newest" },
       ]
-      const EDITOR_OPTIONS = [
-        { value: "vscode", label: "VS Code", command: "code" },
-        { value: "cursor", label: "Cursor", command: "cursor" },
-        { value: "antigravity", label: "Antigravity", command: "antigravity" },
-        { value: "openidea", label: "OpenIDEA", command: "openidea" },
-        { value: "zed", label: "Zed", command: "zed" },
-        { value: "vscodium", label: "VSCodium", command: "codium" },
-      ]
       const WATCH_DEBOUNCE_MS = 300
       const STATUS_AUTO_REFRESH_MS = 3000
       const GIT_WATCH_PATHS = [
@@ -230,7 +222,6 @@
         STATUS_CODE_META,
         GIT_SCOPES,
         SORT_OPTIONS,
-        EDITOR_OPTIONS,
         WATCH_DEBOUNCE_MS,
         STATUS_AUTO_REFRESH_MS,
         GIT_WATCH_PATHS,
@@ -1476,6 +1467,7 @@
           if (!options?.silent && store.activeDir) {
             refreshRepoInfo(store.activeDir, { force: true })
           }
+          refreshBranches(store.activeDir, options)
           if (store.activeSection === "status") {
             refreshStatus(store.activeDir, options)
             refreshStash(store.activeDir, options)
@@ -1484,7 +1476,6 @@
             if (store.codeFileState?.path) loadCodeFile(store.codeFileState.path, options)
           } else if (store.activeSection === "git") {
             refreshGit(store.activeDir, options)
-            refreshBranches(store.activeDir, options)
           } else if (store.activeSection === "actions") refreshActions(store.activeDir, options)
           else if (store.activeSection === "releases") refreshReleases(store.activeDir, options)
           else if (store.activeSection === "issues") refreshIssues(options)
@@ -2507,14 +2498,7 @@
         const syncRepoInfo = (...args) => services.syncRepoInfo(...args)
         const refreshBranches = (...args) => services.refreshBranches(...args)
 
-        async function loadGitData(dir, options) {
-          const requestedBranchRef = String(options?.branchRef || "").trim()
-          const branchScope = options?.branchScope === "local" || options?.branchScope === "remote"
-            ? options.branchScope
-            : ""
-          const localFilterRef = branchScope === "local" && requestedBranchRef ? requestedBranchRef : ""
-          const remoteFilterRef = branchScope === "remote" && requestedBranchRef ? requestedBranchRef : ""
-
+        async function loadGitData(dir) {
           const topResult = await runGit(dir, ["rev-parse", "--show-toplevel"])
           if (!topResult.ok) {
             const detail = String(topResult.stderr || topResult.error || "").trim()
@@ -2563,15 +2547,17 @@
             : { ok: false, stdout: "" }
           const githubRepoUrl = remoteUrlRes.ok ? parseGithubRepoUrl(remoteUrlRes.stdout) : null
 
-          const logArgs = (refOrFlag) => [
-            "log", `--max-count=${GIT_LOG_LIMIT}`, `--format=${GIT_LOG_FORMAT}`, refOrFlag,
-          ]
-          const remoteDefaultArg = remoteRef ? remoteRef : remoteName ? `--remotes=${remoteName}` : ""
-          const localLogPromise = runGit(repoRoot, logArgs(localFilterRef || "HEAD"))
-          const remoteLogPromise = remoteFilterRef
-            ? runGit(repoRoot, logArgs(remoteFilterRef))
-            : remoteDefaultArg
-              ? runGit(repoRoot, logArgs(remoteDefaultArg))
+          const localLogPromise = runGit(repoRoot, [
+            "log", `--max-count=${GIT_LOG_LIMIT}`, `--format=${GIT_LOG_FORMAT}`, "HEAD",
+          ])
+          const remoteLogPromise = remoteRef
+            ? runGit(repoRoot, [
+                "log", `--max-count=${GIT_LOG_LIMIT}`, `--format=${GIT_LOG_FORMAT}`, remoteRef,
+              ])
+            : remoteName
+              ? runGit(repoRoot, [
+                  "log", `--max-count=${GIT_LOG_LIMIT}`, `--format=${GIT_LOG_FORMAT}`, `--remotes=${remoteName}`,
+                ])
               : Promise.resolve({ ok: true, stdout: "", stderr: "" })
           const revListPromise = remoteRef
             ? runGit(repoRoot, ["rev-list", "--left-right", "--count", `HEAD...${remoteRef}`])
@@ -2583,40 +2569,19 @@
             revListPromise,
           ])
 
-          let logBranchRef = ""
           let localCommits = []
           if (localLogRes.ok) {
             localCommits = parseGitLog(localLogRes.stdout)
-            if (localFilterRef) logBranchRef = localFilterRef
-          } else {
-            const localError = String(localLogRes.stderr || "")
-            if (localFilterRef) {
-              const fallbackRes = await runGit(repoRoot, logArgs("HEAD"))
-              if (fallbackRes.ok) {
-                localCommits = parseGitLog(fallbackRes.stdout)
-              } else if (!/does not have any commits yet|ambiguous argument 'HEAD'/i.test(String(fallbackRes.stderr || ""))) {
-                throw new Error(String(fallbackRes.stderr || fallbackRes.error || "Failed to read local git log.").trim())
-              }
-            } else if (!/does not have any commits yet|ambiguous argument 'HEAD'/i.test(localError)) {
-              throw new Error(String(localLogRes.stderr || localLogRes.error || "Failed to read local git log.").trim())
-            }
+          } else if (!/does not have any commits yet|ambiguous argument 'HEAD'/i.test(String(localLogRes.stderr || ""))) {
+            throw new Error(String(localLogRes.stderr || localLogRes.error || "Failed to read local git log.").trim())
           }
 
           let remoteCommits = []
           let remoteUsingAllRefs = false
           if (remoteLogRes.ok) {
             remoteCommits = parseGitLog(remoteLogRes.stdout)
-            if (remoteFilterRef) logBranchRef = remoteFilterRef
-            else if (!remoteRef && remoteName && remoteCommits.length > 0) {
+            if (!remoteRef && remoteName && remoteCommits.length > 0) {
               remoteUsingAllRefs = true
-            }
-          } else if (remoteFilterRef && remoteDefaultArg) {
-            const fallbackRes = await runGit(repoRoot, logArgs(remoteDefaultArg))
-            if (fallbackRes.ok) {
-              remoteCommits = parseGitLog(fallbackRes.stdout)
-              if (!remoteRef && remoteName && remoteCommits.length > 0) {
-                remoteUsingAllRefs = true
-              }
             }
           }
 
@@ -2629,7 +2594,6 @@
             remoteName,
             remoteRef,
             remoteUsingAllRefs,
-            logBranchRef,
             githubRepoUrl,
             aheadBehind: revListRes.ok ? parseAheadBehind(revListRes.stdout) : null,
             commits: {
@@ -2643,20 +2607,6 @@
             fetching: false,
             fetchError: null,
           }
-        }
-
-        function getRequestedBranchFilter() {
-          const branchRef = String(store.gitBranchFilter || "").trim()
-          if (branchRef.startsWith("refs/heads/")) return { branchRef, branchScope: "local" }
-          if (branchRef.startsWith("refs/remotes/")) return { branchRef, branchScope: "remote" }
-          return { branchRef: "", branchScope: "" }
-        }
-
-        function reconcileBranchFilter(requestedRef, next) {
-          if (!requestedRef) return
-          if (store.gitBranchFilter !== requestedRef) return
-          if (next.logBranchRef === requestedRef) return
-          store.gitBranchFilter = ""
         }
 
         function refreshGit(targetDir, options) {
@@ -2673,7 +2623,6 @@
           if (silent && (runtime.gitInFlight || store.gitState.status === "loading" || store.gitState.fetching)) return
           const reqId = ++runtime.gitReqId
           runtime.gitInFlight = true
-          const requestedFilter = getRequestedBranchFilter()
           const hadReady = store.gitState.directory === dir && store.gitState.status === "ready"
           const preserveFetching = store.gitState.directory === dir && store.gitState.fetching
           if (!silent || !hadReady) {
@@ -2688,9 +2637,8 @@
           }
           task.spawn(async () => {
             try {
-              const next = await loadGitData(dir, requestedFilter)
+              const next = await loadGitData(dir)
               if (reqId !== runtime.gitReqId) return
-              reconcileBranchFilter(requestedFilter.branchRef, next)
               store.gitState = { ...next, fetching: false }
               runtime.gitInFlight = false
               syncRepoInfo(dir, next.githubRepoUrl)
@@ -2717,7 +2665,6 @@
           const reqId = ++runtime.gitReqId
           runtime.gitInFlight = true
           const remoteName = store.gitState.remoteName
-          const requestedFilter = getRequestedBranchFilter()
           store.gitState = { ...store.gitState, fetching: true, fetchError: null }
           changed.Fire()
           task.spawn(async () => {
@@ -2731,9 +2678,8 @@
                 changed.Fire()
                 return
               }
-              const next = await loadGitData(store.gitState.directory || dir, requestedFilter)
+              const next = await loadGitData(store.gitState.directory || dir)
               if (reqId !== runtime.gitReqId) return
-              reconcileBranchFilter(requestedFilter.branchRef, next)
               runtime.gitInFlight = false
               store.gitState = { ...next, fetching: false, fetchError: null }
               syncRepoInfo(store.gitState.directory || dir, next.githubRepoUrl)
@@ -3202,6 +3148,15 @@
         const syncRepoInfo = (...args) => services.syncRepoInfo(...args)
         const refreshStatus = (...args) => services.refreshStatus(...args)
         const refreshGit = (...args) => services.refreshGit(...args)
+        const refreshCode = (...args) => services.refreshCode(...args)
+        const loadCodeFile = (...args) => services.loadCodeFile(...args)
+
+        function refreshCodeAfterBranchChange(dir) {
+          if (store.codeState.status === "idle" || store.codeState.status === "no-workspace") return
+          refreshCode(dir)
+          const openFile = store.codeFileState?.path || null
+          if (openFile) loadCodeFile(openFile)
+        }
 
         async function loadBranchesData(dir) {
           const topResult = await runGit(dir, ["rev-parse", "--show-toplevel"])
@@ -3265,17 +3220,6 @@
           }
         }
 
-        function reconcileBranchFilter(nextState, dir) {
-          const filter = store.gitBranchFilter
-          if (!filter) return
-          const branches = [...(nextState.local || []), ...(nextState.remote || [])]
-          if (branches.some((branch) => branch.refname === filter)) return
-          store.gitBranchFilter = ""
-          if (store.gitState.status !== "idle") {
-            refreshGit(dir, { silent: true })
-          }
-        }
-
         function refreshBranches(targetDir, options) {
           const silent = Boolean(options?.silent)
           const dir = resolveDirectory(targetDir)
@@ -3306,7 +3250,6 @@
               if (reqId !== runtime.branchesReqId) return
               runtime.branchesInFlight = false
               store.branchesState = next
-              reconcileBranchFilter(next, dir)
               syncRepoInfo(dir, next.githubRepoUrl)
             } catch (error) {
               if (reqId !== runtime.branchesReqId) return
@@ -3349,7 +3292,6 @@
               if (reqId !== runtime.branchesReqId) return
               runtime.branchesInFlight = false
               store.branchesState = next
-              reconcileBranchFilter(next, store.branchesState.directory || dir)
               syncRepoInfo(store.branchesState.directory || dir, next.githubRepoUrl)
               if (store.gitState.status !== "idle") {
                 refreshGit(store.branchesState.directory || dir, { silent: true })
@@ -3389,15 +3331,15 @@
               }
               const message = options?.onSuccess ? (options.onSuccess(res) || null) : null
               store.branchAction = { busy: false, error: null, message }
-              if (options?.clearFilter || (options?.clearFilterRef && store.gitBranchFilter === options.clearFilterRef)) {
-                store.gitBranchFilter = ""
-              }
               refreshBranches(actionDir, { silent: true })
               if (store.statusState.status !== "idle") {
                 refreshStatus(actionDir, { silent: true })
               }
               if (store.gitState.status !== "idle") {
                 refreshGit(actionDir, { silent: true })
+              }
+              if (options?.refreshCode) {
+                refreshCodeAfterBranchChange(actionDir)
               }
             } catch (error) {
               if (store.activeDir !== actionDir) return
@@ -3424,19 +3366,19 @@
               if (existingLocal.isCurrent) return
               runBranchAction(["switch", targetLocal], {
                 onSuccess: () => `Switched to ${targetLocal}.`,
-                clearFilter: true,
+                refreshCode: true,
               })
               return
             }
             runBranchAction(["switch", "--track", name], {
               onSuccess: () => `Checked out ${targetLocal} tracking ${name}.`,
-              clearFilter: true,
+              refreshCode: true,
             })
             return
           }
           runBranchAction(["switch", name], {
             onSuccess: () => `Switched to ${name}.`,
-            clearFilter: true,
+            refreshCode: true,
           })
         }
 
@@ -3485,7 +3427,6 @@
                 branchInput?.SetText?.("")
               } catch {}
               store.branchAction = { busy: false, error: null, message: `Created and switched to ${name}.` }
-              store.gitBranchFilter = ""
               refreshBranches(actionDir, { silent: true })
               if (store.statusState.status !== "idle") {
                 refreshStatus(actionDir, { silent: true })
@@ -3493,6 +3434,7 @@
               if (store.gitState.status !== "idle") {
                 refreshGit(actionDir, { silent: true })
               }
+              refreshCodeAfterBranchChange(actionDir)
             } catch (error) {
               if (store.activeDir !== actionDir) return
               store.branchAction = {
@@ -3536,7 +3478,6 @@
             if (!confirmed || store.activeDir !== actionDir || store.branchAction?.busy) return
             runBranchAction(["branch", "-d", "--", name], {
               onSuccess: () => `Deleted branch ${name}.`,
-              clearFilterRef: branch.refname,
               onError: async (detail, errDir) => {
                 if (!/not fully merged/i.test(detail)) return false
                 let forceConfirmed = false
@@ -3569,7 +3510,6 @@
                   return true
                 }
                 store.branchAction = { busy: false, error: null, message: `Force deleted branch ${name}.` }
-                if (store.gitBranchFilter === branch.refname) store.gitBranchFilter = ""
                 refreshBranches(errDir, { silent: true })
                 if (store.gitState.status !== "idle") {
                   refreshGit(errDir, { silent: true })
@@ -4244,73 +4184,6 @@
         createCodeServices,
       }
     },
-    "src/services/editor.js": (module, exports, require, __require) => {
-      const { EDITOR_OPTIONS } = __require("src/constants.js")
-
-      function createEditorServices(ctx) {
-        const { Process, store, changed, resolveDirectory } = ctx
-
-        function openProjectInEditor(editorId) {
-          if (store.editorAction?.busy) return
-          const editor = EDITOR_OPTIONS.find((option) => option.value === editorId) || EDITOR_OPTIONS[0]
-          const dir = store.activeDir || resolveDirectory()
-          if (!dir) {
-            store.editorAction = { busy: false, error: "Open a workspace folder first.", message: null }
-            changed.Fire()
-            return
-          }
-          store.editorAction = { busy: true, error: null, message: null }
-          changed.Fire()
-          task.spawn(async () => {
-            try {
-              if (typeof Process.Spawn === "function") {
-                const handle = Process.Spawn({
-                  program: editor.command,
-                  args: [dir],
-                  detached: true,
-                })
-                store.editorAction = { busy: false, error: null, message: `Opened project in ${editor.label}.` }
-                changed.Fire()
-                handle?.Exited?.Connect?.((exit) => {
-                  if (!exit?.error) return
-                  store.editorAction = {
-                    busy: false,
-                    error: String(exit.error).trim().slice(0, 500),
-                    message: null,
-                  }
-                  changed.Fire()
-                })
-                return
-              }
-              const res = await Process.RunAsync({
-                program: editor.command,
-                args: [dir],
-                timeout: 15,
-              })
-              if (!res.ok) {
-                const detail = String(res.stderr || res.error || `Could not open project in ${editor.label}.`).trim().slice(0, 500)
-                store.editorAction = { busy: false, error: detail, message: null }
-              } else {
-                store.editorAction = { busy: false, error: null, message: `Opened project in ${editor.label}.` }
-              }
-            } catch (error) {
-              store.editorAction = {
-                busy: false,
-                error: String(error.message || error).slice(0, 500),
-                message: null,
-              }
-            }
-            changed.Fire()
-          })
-        }
-
-        return { openProjectInEditor }
-      }
-
-      module.exports = {
-        createEditorServices,
-      }
-    },
     "src/services.js": (module, exports, require, __require) => {
       const { createCoreServices } = __require("src/services/core.js")
       const { createGithubSearchServices } = __require("src/services/github-search.js")
@@ -4322,7 +4195,6 @@
       const { createBranchServices } = __require("src/services/branches.js")
       const { createStashServices } = __require("src/services/stash.js")
       const { createCodeServices } = __require("src/services/code.js")
-      const { createEditorServices } = __require("src/services/editor.js")
 
       function createDataServices(deps) {
         const runtime = {
@@ -4366,7 +4238,6 @@
         createBranchServices(ctx, services),
         createStashServices(ctx, services),
         createCodeServices(ctx, services),
-        createEditorServices(ctx, services),
         ]
         for (const mod of modules) Object.assign(services, mod)
 
@@ -4412,7 +4283,6 @@
           pushChanges: services.pushChanges,
           initRepository: services.initRepository,
           releasePlugin: services.releasePlugin,
-          openProjectInEditor: services.openProjectInEditor,
         }
       }
 
@@ -4937,41 +4807,50 @@
           ])
         }
 
-        function renderLogBranchPicker(view) {
-          const gitState = store.gitState
+        function renderBranchPicker(view) {
           const branchesState = store.branchesState
-          if (gitState.status !== "ready") return null
-          if (branchesState.status !== "ready" || branchesState.directory !== gitState.directory) return null
-          const branchLabel = gitState.branch || "HEAD (detached)"
-          const remoteLabel = gitState.remoteRef || (gitState.remoteUsingAllRefs ? `${gitState.remoteName}/*` : gitState.remoteName || "none")
-          const logFilter = String(store.gitBranchFilter || "")
-          const activeFilter = store.gitScope === "local"
-            ? (logFilter.startsWith("refs/heads/") ? logFilter : "")
-            : (logFilter.startsWith("refs/remotes/") ? logFilter : "")
-          const defaultLabel = store.gitScope === "local"
-            ? `Current branch (${branchLabel})`
-            : `Remote default (${remoteLabel || "none"})`
-          const scopeBranches = store.gitScope === "local"
-            ? (branchesState.local || [])
-            : (branchesState.remote || [])
+          const branchesReady = branchesState.status === "ready"
+          const busy = Boolean(store.branchAction?.busy)
+          const localBranches = branchesReady ? (branchesState.local || []) : []
+          const remoteBranches = branchesReady ? (branchesState.remote || []) : []
+          const currentBranch = branchesReady ? (branchesState.currentBranch || "") : ""
           const options = [
-            { value: "", label: defaultLabel },
-            ...scopeBranches.map((branch) => ({
-              value: branch.refname,
-              label: branch.isCurrent ? `${branch.name} (current)` : branch.name,
+            ...localBranches.map((branch) => ({
+              value: `local:${branch.name}`,
+              label: branch.name === currentBranch || branch.isCurrent ? `${branch.name} (current)` : branch.name,
+            })),
+            ...remoteBranches.map((branch) => ({
+              value: `remote:${branch.name}`,
+              label: `${branch.name} (remote)`,
             })),
           ]
+          const placeholder = !branchesReady
+            ? "Loading branches…"
+            : branchesState.detached
+              ? "HEAD (detached)"
+              : branchesState.initial || options.length === 0
+                ? "No branches yet"
+                : "Select branch"
           return ui.select({
-            key: `git-branch-picker-${store.gitScope}`,
-            label: "Show commits from",
-            value: activeFilter,
+            key: "git-branch-picker",
+            label: "Branch",
+            help: "Switch branch for Status, Log, and Code",
+            value: currentBranch ? `local:${currentBranch}` : "",
+            placeholder,
             options,
+            disabled: !branchesReady || busy || options.length === 0,
             onChange: view.Handler(({ value }) => {
-              if (!options.some((option) => option.value === value)) return
-              if (String(store.gitBranchFilter || "") === value) return
-              store.gitBranchFilter = value
-              resetVisible()
-              services.refreshGit(store.activeDir)
+              const separator = value.indexOf(":")
+              if (separator <= 0) return
+              const scope = value.slice(0, separator)
+              const name = value.slice(separator + 1)
+              if (scope !== "local" && scope !== "remote") return
+              const branch = (scope === "local" ? localBranches : remoteBranches).find((item) => item.name === name)
+              if (!branch || branch.isCurrent) {
+                changed.Fire()
+                return
+              }
+              services.checkoutBranch(branch)
             }),
           })
         }
@@ -5013,7 +4892,7 @@
           ]
         }
 
-        return { renderCommitRows, renderCommitsHeader, renderGitMeta, renderLogBranchPicker }
+        return { renderCommitRows, renderCommitsHeader, renderGitMeta, renderBranchPicker }
       }
 
       module.exports = {
@@ -6037,11 +5916,6 @@
                   onPress: view.Handler(() => services.createBranch()),
                 }),
               ]),
-              ...(store.branchAction?.error
-                ? [ui.text(store.branchAction.error, { size: 11, color: "#f85149", wrap: true })]
-                : store.branchAction?.message
-                  ? [ui.text(store.branchAction.message, { size: 11, color: "#3fb950", wrap: true })]
-                  : []),
             ]),
           ]
         }
@@ -6732,7 +6606,6 @@
         STATUS_GROUPS,
         GIT_SCOPES,
         SORT_OPTIONS,
-        EDITOR_OPTIONS,
         PR_STATUS,
         ISSUE_STATUS,
         COMMIT_SCOPE_COLOR,
@@ -6763,7 +6636,7 @@
 
       function createPanelRenderer(ctx, renderers) {
         const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
-        const { renderRows, renderIssueRows, renderCommitRows, renderCommitsHeader, renderGitMeta, renderLogBranchPicker, renderDiffPreview, renderStatusEntryRow, renderCommitBox, renderStatusRows, renderStatusMeta, renderActionRows, renderReleaseNotesPreview, renderReleaseRows, renderBranchesSection, renderStashDiffPreview, renderStashBar, renderStashRows, renderCodeNavBar, renderCodeRows, renderCodeFile } = renderers
+        const { renderRows, renderIssueRows, renderCommitRows, renderCommitsHeader, renderGitMeta, renderBranchPicker, renderDiffPreview, renderStatusEntryRow, renderCommitBox, renderStatusRows, renderStatusMeta, renderActionRows, renderReleaseNotesPreview, renderReleaseRows, renderBranchesSection, renderStashDiffPreview, renderStashBar, renderStashRows, renderCodeNavBar, renderCodeRows, renderCodeFile } = renderers
 
         function activateSection(id) {
           const page = PAGES.find((candidate) => candidate.sections.some((section) => section.id === id))
@@ -6882,7 +6755,6 @@
           const codeFileState = store.codeFileState
           const activePage = PAGES.find((page) => page.id === store.activePage) || PAGES[0]
           const visibleSections = activePage.sections
-          const selectedEditor = EDITOR_OPTIONS.find((option) => option.value === store.openEditor) || EDITOR_OPTIONS[0]
           const isCodeTab = activeSection === "code"
           const isGitTab = activeSection === "git"
           const isStatusTab = activeSection === "status"
@@ -7439,28 +7311,11 @@
           return ui.col({ w: "full", h: "full", gap: 8, px: 12, py: 12 }, [
             ui.row({ gap: 6, align: "center", wrap: true }, [
               ui.text(headerTitle, { size: 20, weight: "semibold", noWrap: true }),
-              ...(isGitTab ? [renderLogBranchPicker(view)].filter(Boolean) : []),
+              renderBranchPicker(view),
               ui.spacer({ grow: 1 }),
-              ui.select({
-                label: "Editor",
-                value: selectedEditor.value,
-                options: EDITOR_OPTIONS.map(({ value, label }) => ({ value, label })),
-                onChange: view.Handler(({ value }) => {
-                  if (!EDITOR_OPTIONS.some((option) => option.value === value)) return
-                  store.openEditor = value
-                  changed.Fire()
-                }),
-              }),
-              ui.button({
+              ui.openInButton({
                 key: "open-in-editor",
-                text: store.editorAction?.busy ? "Opening…" : "Open in Editor",
-                icon: "arrow-up-right",
-                size: "small",
-                variant: "ghost",
-                loading: Boolean(store.editorAction?.busy),
-                disabled: !store.activeDir || Boolean(store.editorAction?.busy),
-                help: `Open project folder in ${selectedEditor.label} (${selectedEditor.command})`,
-                onPress: view.Handler(() => services.openProjectInEditor(selectedEditor.value)),
+                path: "",
               }),
               ui.button({
                 text: "Refresh",
@@ -7484,12 +7339,11 @@
                 }),
               }),
             ]),
-            ...(store.editorAction?.error
-              ? [ui.text(store.editorAction.error, { key: "editor-action-error", size: 11, color: "#f85149", wrap: true })]
-              : []),
-            ...(store.editorAction?.message
-              ? [ui.text(store.editorAction.message, { key: "editor-action-message", size: 11, color: "#3fb950", wrap: true })]
-              : []),
+            ...(store.branchAction?.error
+              ? [ui.text(store.branchAction.error, { key: "branch-action-error", size: 11, color: "#f85149", wrap: true })]
+              : store.branchAction?.message
+                ? [ui.text(store.branchAction.message, { key: "branch-action-message", size: 11, color: "#3fb950", wrap: true })]
+                : []),
             ui.row({
               w: "full",
               gap: 4,
@@ -7577,7 +7431,7 @@
                   : isStatusTab
                     ? `status-${store.statusScope}-${statusState.directory}`
                     : isGitTab
-                      ? `git-${store.gitScope}-${store.gitBranchFilter || "default"}-${store.branchesScope}-${store.branchesSectionCollapsed ? "collapsed" : "expanded"}-${gitState.directory}`
+                      ? `git-${store.gitScope}-${store.branchesScope}-${store.branchesSectionCollapsed ? "collapsed" : "expanded"}-${gitState.directory}`
                       : isActionsTab
                         ? `actions-${store.actionsScope}-${actionsState.directory}`
                         : isReleasesTab
@@ -7964,14 +7818,11 @@
           issueScope: "open",
           statusScope: "all",
           gitScope: "local",
-          gitBranchFilter: "",
           branchesScope: "all",
           branchesSectionCollapsed: true,
           actionsScope: "all",
           releasesScope: "all",
           sortBy: "updatedAt",
-          openEditor: "vscode",
-          editorAction: { busy: false, error: null, message: null },
           visible: PAGE_SIZE,
           branchesVisible: PAGE_SIZE,
           activeDir: "",
@@ -8049,7 +7900,6 @@
           store.gitAction = { busy: false, kind: null, error: null, message: null }
           store.branchAction = { busy: false, error: null, message: null }
           store.stashAction = { busy: false, error: null, message: null }
-          store.editorAction = { busy: false, error: null, message: null }
           store.expandedDiffKey = null
           store.collapsedStatusGroups = {}
           store.diffState = { key: null, status: "idle" }
@@ -8057,13 +7907,12 @@
           store.stashDiffState = { ref: null, status: "idle" }
           store.expandedReleaseTag = null
           store.releaseDetails = {}
-          store.gitBranchFilter = ""
           store.branchesSectionCollapsed = true
+          task.spawn(() => services.refreshBranches(nextDir))
           if (store.activeSection === "git") {
             store.visible = PAGE_SIZE
             store.branchesVisible = PAGE_SIZE
             task.spawn(() => services.refreshGit(nextDir))
-            task.spawn(() => services.refreshBranches(nextDir))
           } else if (store.activeSection === "status") {
             store.visible = PAGE_SIZE
             task.spawn(() => services.refreshStatus(nextDir))
@@ -8097,6 +7946,10 @@
 
         function ensureActiveSectionLoaded(asyncSpawn) {
           let actionsWillLoadRepoInfo = false
+          if (store.branchesState.status === "idle") {
+            if (asyncSpawn) task.spawn(() => services.refreshBranches(store.activeDir))
+            else services.refreshBranches(store.activeDir)
+          }
           if (store.activeSection === "status") {
             if (store.statusState.status === "idle") {
               if (asyncSpawn) task.spawn(() => services.refreshStatus(store.activeDir))
@@ -8106,10 +7959,6 @@
             if (store.gitState.status === "idle") {
               if (asyncSpawn) task.spawn(() => services.refreshGit(store.activeDir))
               else services.refreshGit(store.activeDir)
-            }
-            if (store.branchesState.status === "idle") {
-              if (asyncSpawn) task.spawn(() => services.refreshBranches(store.activeDir))
-              else services.refreshBranches(store.activeDir)
             }
           } else if (store.activeSection === "code") {
             if (store.codeState.status === "idle") {

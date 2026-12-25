@@ -166,11 +166,6 @@ function createBranchRenderers(ctx) {
             onPress: view.Handler(() => services.createBranch()),
           }),
         ]),
-        ...(store.branchAction?.error
-          ? [ui.text(store.branchAction.error, { size: 11, color: "#f85149", wrap: true })]
-          : store.branchAction?.message
-            ? [ui.text(store.branchAction.message, { size: 11, color: "#3fb950", wrap: true })]
-            : []),
       ]),
     ]
   }

@@ -490,6 +490,7 @@ function createCoreServices(ctx, services) {
     if (!options?.silent && store.activeDir) {
       refreshRepoInfo(store.activeDir, { force: true })
     }
+    refreshBranches(store.activeDir, options)
     if (store.activeSection === "status") {
       refreshStatus(store.activeDir, options)
       refreshStash(store.activeDir, options)
@@ -498,7 +499,6 @@ function createCoreServices(ctx, services) {
       if (store.codeFileState?.path) loadCodeFile(store.codeFileState.path, options)
     } else if (store.activeSection === "git") {
       refreshGit(store.activeDir, options)
-      refreshBranches(store.activeDir, options)
     } else if (store.activeSection === "actions") refreshActions(store.activeDir, options)
     else if (store.activeSection === "releases") refreshReleases(store.activeDir, options)
     else if (store.activeSection === "issues") refreshIssues(options)

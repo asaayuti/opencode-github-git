@@ -117,14 +117,6 @@ const SORT_OPTIONS = [
   { value: "updatedAt", label: "Updated" },
   { value: "createdAt", label: "Newest" },
 ]
-const EDITOR_OPTIONS = [
-  { value: "vscode", label: "VS Code", command: "code" },
-  { value: "cursor", label: "Cursor", command: "cursor" },
-  { value: "antigravity", label: "Antigravity", command: "antigravity" },
-  { value: "openidea", label: "OpenIDEA", command: "openidea" },
-  { value: "zed", label: "Zed", command: "zed" },
-  { value: "vscodium", label: "VSCodium", command: "codium" },
-]
 const WATCH_DEBOUNCE_MS = 300
 const STATUS_AUTO_REFRESH_MS = 3000
 const GIT_WATCH_PATHS = [
@@ -225,7 +217,6 @@ module.exports = {
   STATUS_CODE_META,
   GIT_SCOPES,
   SORT_OPTIONS,
-  EDITOR_OPTIONS,
   WATCH_DEBOUNCE_MS,
   STATUS_AUTO_REFRESH_MS,
   GIT_WATCH_PATHS,

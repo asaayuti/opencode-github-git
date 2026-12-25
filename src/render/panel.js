@@ -22,7 +22,6 @@ const {
   STATUS_GROUPS,
   GIT_SCOPES,
   SORT_OPTIONS,
-  EDITOR_OPTIONS,
   PR_STATUS,
   ISSUE_STATUS,
   COMMIT_SCOPE_COLOR,
@@ -53,7 +52,7 @@ const { classifyDiffLine } = require("../parsers")
 
 function createPanelRenderer(ctx, renderers) {
   const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
-  const { renderRows, renderIssueRows, renderCommitRows, renderCommitsHeader, renderGitMeta, renderLogBranchPicker, renderDiffPreview, renderStatusEntryRow, renderCommitBox, renderStatusRows, renderStatusMeta, renderActionRows, renderReleaseNotesPreview, renderReleaseRows, renderBranchesSection, renderStashDiffPreview, renderStashBar, renderStashRows, renderCodeNavBar, renderCodeRows, renderCodeFile } = renderers
+  const { renderRows, renderIssueRows, renderCommitRows, renderCommitsHeader, renderGitMeta, renderBranchPicker, renderDiffPreview, renderStatusEntryRow, renderCommitBox, renderStatusRows, renderStatusMeta, renderActionRows, renderReleaseNotesPreview, renderReleaseRows, renderBranchesSection, renderStashDiffPreview, renderStashBar, renderStashRows, renderCodeNavBar, renderCodeRows, renderCodeFile } = renderers
 
   function activateSection(id) {
     const page = PAGES.find((candidate) => candidate.sections.some((section) => section.id === id))
@@ -172,7 +171,6 @@ function createPanelRenderer(ctx, renderers) {
     const codeFileState = store.codeFileState
     const activePage = PAGES.find((page) => page.id === store.activePage) || PAGES[0]
     const visibleSections = activePage.sections
-    const selectedEditor = EDITOR_OPTIONS.find((option) => option.value === store.openEditor) || EDITOR_OPTIONS[0]
     const isCodeTab = activeSection === "code"
     const isGitTab = activeSection === "git"
     const isStatusTab = activeSection === "status"
@@ -729,28 +727,11 @@ function createPanelRenderer(ctx, renderers) {
     return ui.col({ w: "full", h: "full", gap: 8, px: 12, py: 12 }, [
       ui.row({ gap: 6, align: "center", wrap: true }, [
         ui.text(headerTitle, { size: 20, weight: "semibold", noWrap: true }),
-        ...(isGitTab ? [renderLogBranchPicker(view)].filter(Boolean) : []),
+        renderBranchPicker(view),
         ui.spacer({ grow: 1 }),
-        ui.select({
-          label: "Editor",
-          value: selectedEditor.value,
-          options: EDITOR_OPTIONS.map(({ value, label }) => ({ value, label })),
-          onChange: view.Handler(({ value }) => {
-            if (!EDITOR_OPTIONS.some((option) => option.value === value)) return
-            store.openEditor = value
-            changed.Fire()
-          }),
-        }),
-        ui.button({
+        ui.openInButton({
           key: "open-in-editor",
-          text: store.editorAction?.busy ? "Opening…" : "Open in Editor",
-          icon: "arrow-up-right",
-          size: "small",
-          variant: "ghost",
-          loading: Boolean(store.editorAction?.busy),
-          disabled: !store.activeDir || Boolean(store.editorAction?.busy),
-          help: `Open project folder in ${selectedEditor.label} (${selectedEditor.command})`,
-          onPress: view.Handler(() => services.openProjectInEditor(selectedEditor.value)),
+          path: "",
         }),
         ui.button({
           text: "Refresh",
@@ -774,12 +755,11 @@ function createPanelRenderer(ctx, renderers) {
           }),
         }),
       ]),
-      ...(store.editorAction?.error
-        ? [ui.text(store.editorAction.error, { key: "editor-action-error", size: 11, color: "#f85149", wrap: true })]
-        : []),
-      ...(store.editorAction?.message
-        ? [ui.text(store.editorAction.message, { key: "editor-action-message", size: 11, color: "#3fb950", wrap: true })]
-        : []),
+      ...(store.branchAction?.error
+        ? [ui.text(store.branchAction.error, { key: "branch-action-error", size: 11, color: "#f85149", wrap: true })]
+        : store.branchAction?.message
+          ? [ui.text(store.branchAction.message, { key: "branch-action-message", size: 11, color: "#3fb950", wrap: true })]
+          : []),
       ui.row({
         w: "full",
         gap: 4,
@@ -867,7 +847,7 @@ function createPanelRenderer(ctx, renderers) {
             : isStatusTab
               ? `status-${store.statusScope}-${statusState.directory}`
               : isGitTab
-                ? `git-${store.gitScope}-${store.gitBranchFilter || "default"}-${store.branchesScope}-${store.branchesSectionCollapsed ? "collapsed" : "expanded"}-${gitState.directory}`
+                ? `git-${store.gitScope}-${store.branchesScope}-${store.branchesSectionCollapsed ? "collapsed" : "expanded"}-${gitState.directory}`
                 : isActionsTab
                   ? `actions-${store.actionsScope}-${actionsState.directory}`
                   : isReleasesTab

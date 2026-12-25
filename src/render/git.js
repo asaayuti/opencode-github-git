@@ -136,41 +136,50 @@ function createGitRenderers(ctx) {
     ])
   }
 
-  function renderLogBranchPicker(view) {
-    const gitState = store.gitState
+  function renderBranchPicker(view) {
     const branchesState = store.branchesState
-    if (gitState.status !== "ready") return null
-    if (branchesState.status !== "ready" || branchesState.directory !== gitState.directory) return null
-    const branchLabel = gitState.branch || "HEAD (detached)"
-    const remoteLabel = gitState.remoteRef || (gitState.remoteUsingAllRefs ? `${gitState.remoteName}/*` : gitState.remoteName || "none")
-    const logFilter = String(store.gitBranchFilter || "")
-    const activeFilter = store.gitScope === "local"
-      ? (logFilter.startsWith("refs/heads/") ? logFilter : "")
-      : (logFilter.startsWith("refs/remotes/") ? logFilter : "")
-    const defaultLabel = store.gitScope === "local"
-      ? `Current branch (${branchLabel})`
-      : `Remote default (${remoteLabel || "none"})`
-    const scopeBranches = store.gitScope === "local"
-      ? (branchesState.local || [])
-      : (branchesState.remote || [])
+    const branchesReady = branchesState.status === "ready"
+    const busy = Boolean(store.branchAction?.busy)
+    const localBranches = branchesReady ? (branchesState.local || []) : []
+    const remoteBranches = branchesReady ? (branchesState.remote || []) : []
+    const currentBranch = branchesReady ? (branchesState.currentBranch || "") : ""
     const options = [
-      { value: "", label: defaultLabel },
-      ...scopeBranches.map((branch) => ({
-        value: branch.refname,
-        label: branch.isCurrent ? `${branch.name} (current)` : branch.name,
+      ...localBranches.map((branch) => ({
+        value: `local:${branch.name}`,
+        label: branch.name === currentBranch || branch.isCurrent ? `${branch.name} (current)` : branch.name,
+      })),
+      ...remoteBranches.map((branch) => ({
+        value: `remote:${branch.name}`,
+        label: `${branch.name} (remote)`,
       })),
     ]
+    const placeholder = !branchesReady
+      ? "Loading branches…"
+      : branchesState.detached
+        ? "HEAD (detached)"
+        : branchesState.initial || options.length === 0
+          ? "No branches yet"
+          : "Select branch"
     return ui.select({
-      key: `git-branch-picker-${store.gitScope}`,
-      label: "Show commits from",
-      value: activeFilter,
+      key: "git-branch-picker",
+      label: "Branch",
+      help: "Switch branch for Status, Log, and Code",
+      value: currentBranch ? `local:${currentBranch}` : "",
+      placeholder,
       options,
+      disabled: !branchesReady || busy || options.length === 0,
       onChange: view.Handler(({ value }) => {
-        if (!options.some((option) => option.value === value)) return
-        if (String(store.gitBranchFilter || "") === value) return
-        store.gitBranchFilter = value
-        resetVisible()
-        services.refreshGit(store.activeDir)
+        const separator = value.indexOf(":")
+        if (separator <= 0) return
+        const scope = value.slice(0, separator)
+        const name = value.slice(separator + 1)
+        if (scope !== "local" && scope !== "remote") return
+        const branch = (scope === "local" ? localBranches : remoteBranches).find((item) => item.name === name)
+        if (!branch || branch.isCurrent) {
+          changed.Fire()
+          return
+        }
+        services.checkoutBranch(branch)
       }),
     })
   }
@@ -212,7 +221,7 @@ function createGitRenderers(ctx) {
     ]
   }
 
-  return { renderCommitRows, renderCommitsHeader, renderGitMeta, renderLogBranchPicker }
+  return { renderCommitRows, renderCommitsHeader, renderGitMeta, renderBranchPicker }
 }
 
 module.exports = {

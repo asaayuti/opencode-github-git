@@ -72,14 +72,11 @@ module.exports = plugin.defineWindow((ctx) => {
     issueScope: "open",
     statusScope: "all",
     gitScope: "local",
-    gitBranchFilter: "",
     branchesScope: "all",
     branchesSectionCollapsed: true,
     actionsScope: "all",
     releasesScope: "all",
     sortBy: "updatedAt",
-    openEditor: "vscode",
-    editorAction: { busy: false, error: null, message: null },
     visible: PAGE_SIZE,
     branchesVisible: PAGE_SIZE,
     activeDir: "",
@@ -157,7 +154,6 @@ module.exports = plugin.defineWindow((ctx) => {
     store.gitAction = { busy: false, kind: null, error: null, message: null }
     store.branchAction = { busy: false, error: null, message: null }
     store.stashAction = { busy: false, error: null, message: null }
-    store.editorAction = { busy: false, error: null, message: null }
     store.expandedDiffKey = null
     store.collapsedStatusGroups = {}
     store.diffState = { key: null, status: "idle" }
@@ -165,13 +161,12 @@ module.exports = plugin.defineWindow((ctx) => {
     store.stashDiffState = { ref: null, status: "idle" }
     store.expandedReleaseTag = null
     store.releaseDetails = {}
-    store.gitBranchFilter = ""
     store.branchesSectionCollapsed = true
+    task.spawn(() => services.refreshBranches(nextDir))
     if (store.activeSection === "git") {
       store.visible = PAGE_SIZE
       store.branchesVisible = PAGE_SIZE
       task.spawn(() => services.refreshGit(nextDir))
-      task.spawn(() => services.refreshBranches(nextDir))
     } else if (store.activeSection === "status") {
       store.visible = PAGE_SIZE
       task.spawn(() => services.refreshStatus(nextDir))
@@ -205,6 +200,10 @@ module.exports = plugin.defineWindow((ctx) => {
 
   function ensureActiveSectionLoaded(asyncSpawn) {
     let actionsWillLoadRepoInfo = false
+    if (store.branchesState.status === "idle") {
+      if (asyncSpawn) task.spawn(() => services.refreshBranches(store.activeDir))
+      else services.refreshBranches(store.activeDir)
+    }
     if (store.activeSection === "status") {
       if (store.statusState.status === "idle") {
         if (asyncSpawn) task.spawn(() => services.refreshStatus(store.activeDir))
@@ -214,10 +213,6 @@ module.exports = plugin.defineWindow((ctx) => {
       if (store.gitState.status === "idle") {
         if (asyncSpawn) task.spawn(() => services.refreshGit(store.activeDir))
         else services.refreshGit(store.activeDir)
-      }
-      if (store.branchesState.status === "idle") {
-        if (asyncSpawn) task.spawn(() => services.refreshBranches(store.activeDir))
-        else services.refreshBranches(store.activeDir)
       }
     } else if (store.activeSection === "code") {
       if (store.codeState.status === "idle") {

@@ -25,13 +25,16 @@ The **GitHub & Git** panel has a top switcher **`Git | GitHub`** with section ta
 
 The default active page when the panel first opens is **Git**, with **Status** active; each page remembers its last active section when switching between Git and GitHub.
 
+- **Branch switcher**
+  - Global branch picker in the panel header is visible on every tab and switches the active branch (`git switch`, creating a local tracking branch for remote branches).
+  - **Status**, **Log**, **Code** (including the currently open file), and the **Branches** section refresh to match the newly checked-out branch; switch errors appear below the header.
 - **Code**
   - Browses the local repository working tree from the Git root (tracked files plus untracked non-ignored files, excluding deleted files and `.git`).
   - Folders-first alphabetical listing with search filtering, **Show more** pagination, clickable breadcrumb + **Back** navigation, and current branch indicator.
   - Click a file to open a read-only preview with line numbers (up to 400 lines, 400 characters per line, 256 KiB; binary files are detected and truncated previews show a notice).
 - **Log** (Git Log + Branches)
   - Displays up to 200 recent commits for both **`Local`** and **`Remote`** scopes.
-  - Summary bar showing repository name, active branch, remote ref, and sync status (`ahead`/`behind`), plus a branch picker to view the commit history of any local or remote branch.
+  - Summary bar showing repository name, active branch, remote ref, and sync status (`ahead`/`behind`).
   - Collapsible **`Branches`** section above the commit list: lists up to 200 local and 200 remote branches via `git for-each-ref` (excluding symbolic `*/HEAD` refs), with **`All`**, **`Local`**, and **`Remote`** filter sub-tabs, **`Current`** / **`Remote`** badges, upstream & ahead/behind tracking status, last commit summary, and search.
   - Supports **Switch / Checkout** (creating a local tracking branch for remote branches), **Create** a new branch from `HEAD` (with validation), and **Delete** local branches via destructive confirmation (`git branch -d`, prompting a second confirmation before force deleting unmerged branches with `-D`).
   - Search filters both commits and branches.
@@ -59,8 +62,8 @@ The default active page when the panel first opens is **Git**, with **Status** a
   - Lists up to 50 recent releases for the active GitHub repository via `gh release list --repo <owner/repo>`.
   - **`All`**, **`Latest`**, **`Draft`**, and **`Prerelease`** filter sub-tabs, badges, and search by tag, name, or status.
   - Click any release row to toggle inline release notes preview (`gh release view`) with an **`Open on GitHub`** button.
-- **Open in Editor**
-  - Editor selector in the panel header (VS Code, Cursor, Antigravity, OpenIDEA, Zed, VSCodium) with an **`Open in Editor`** button that opens the active workspace folder using the selected editor's CLI command.
+- **Open in**
+  - Native split button in the panel header: the main button opens the active workspace in the last chosen app, and the chevron lists installed apps and **Copy path**.
 - **Repository link & project version in footer**
   - Displays a quick link to the active workspace's GitHub repository (`owner/repo`) and the current branch (`HEAD (detached)` when detached) on the left, the active project's version (detected from `package.json`, `plugin.toml`, `Cargo.toml`, `pyproject.toml`, or fallback to the latest Git tag), and the installed plugin version (`Plugin vX.Y.Z`) on the right across all tabs.
   - Shows a **Fork** badge when the active GitHub repository is a fork (detected via `gh repo view`), including when another configured GitHub remote such as `fork` points to a fork; the parent/fork remote is shown in the badge tooltip.
