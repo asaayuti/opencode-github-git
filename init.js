@@ -3161,6 +3161,13 @@
           if (openFile) loadCodeFile(openFile)
         }
 
+        function refreshAfterSwitchChange(dir) {
+          refreshBranches(dir, { silent: true })
+          if (store.statusState.status !== "idle") refreshStatus(dir, { silent: true })
+          if (store.gitState.status !== "idle") refreshGit(dir, { silent: true })
+          refreshCodeAfterBranchChange(dir)
+        }
+
         async function loadBranchesData(dir) {
           const topResult = await runGit(dir, ["rev-parse", "--show-toplevel"])
           if (!topResult.ok) {
@@ -3524,6 +3531,128 @@
           })
         }
 
+        function deleteActiveBranch() {
+          if (store.branchAction?.busy || store.branchesState.status !== "ready") return
+          const state = store.branchesState
+          const name = String(state.currentBranch || "").trim()
+          const dir = state.repoRoot || store.activeDir
+          if (!dir || state.detached || !name) {
+            store.branchAction = { busy: false, error: "Cannot delete a branch from a detached HEAD.", message: null }
+            changed.Fire()
+            return
+          }
+          if (name === MAIN_BRANCH) {
+            store.branchAction = { busy: false, error: `Cannot delete the ${MAIN_BRANCH} branch.`, message: null }
+            changed.Fire()
+            return
+          }
+          if (!(state.local || []).some((branch) => branch.name === MAIN_BRANCH)) {
+            store.branchAction = {
+              busy: false,
+              error: `Cannot delete active branch: local branch "${MAIN_BRANCH}" was not found.`,
+              message: null,
+            }
+            changed.Fire()
+            return
+          }
+          if (!Dialog?.ConfirmAsync) {
+            store.branchAction = {
+              busy: false,
+              error: "Confirmation dialog is unavailable — delete aborted for safety.",
+              message: null,
+            }
+            changed.Fire()
+            return
+          }
+          const actionDir = store.activeDir
+          task.spawn(async () => {
+            let confirmed = false
+            try {
+              confirmed = Boolean(await Dialog.ConfirmAsync({
+                title: "Delete active branch?",
+                body: `This will switch to "${MAIN_BRANCH}" and delete local branch "${name}". Unmerged branches will prompt again before force deleting.`,
+                confirmLabel: "Delete branch",
+                cancelLabel: "Cancel",
+                destructive: true,
+              }))
+            } catch {
+              confirmed = false
+            }
+            if (!confirmed || store.activeDir !== actionDir || store.branchAction?.busy) return
+            store.branchAction = { busy: true, error: null, message: null }
+            changed.Fire()
+            let switched = false
+            try {
+              const switchRes = await runGit(dir, ["switch", MAIN_BRANCH], 30)
+              if (store.activeDir !== actionDir) return
+              if (!switchRes.ok) {
+                const detail = String(switchRes.stderr || switchRes.stdout || switchRes.error || `Could not switch to ${MAIN_BRANCH}.`).trim()
+                store.branchAction = { busy: false, error: detail.slice(0, 500), message: null }
+                changed.Fire()
+                return
+              }
+              switched = true
+              let deleteRes = await runGit(dir, ["branch", "-d", "--", name], 30)
+              if (store.activeDir !== actionDir) return
+              let forced = false
+              if (!deleteRes.ok) {
+                const detail = String(deleteRes.stderr || deleteRes.stdout || deleteRes.error || "Could not delete branch.").trim()
+                if (!/not fully merged/i.test(detail)) {
+                  store.branchAction = { busy: false, error: detail.slice(0, 500), message: null }
+                  refreshAfterSwitchChange(actionDir)
+                  changed.Fire()
+                  return
+                }
+                let forceConfirmed = false
+                try {
+                  forceConfirmed = Boolean(await Dialog.ConfirmAsync({
+                    title: "Branch is not fully merged",
+                    body: `"${name}" has commits that are not merged into "${MAIN_BRANCH}". Force delete it permanently?`,
+                    confirmLabel: "Force delete",
+                    cancelLabel: "Cancel",
+                    destructive: true,
+                  }))
+                } catch {
+                  forceConfirmed = false
+                }
+                if (store.activeDir !== actionDir) return
+                if (!forceConfirmed) {
+                  store.branchAction = {
+                    busy: false,
+                    error: null,
+                    message: `Switched to ${MAIN_BRANCH}; kept branch ${name} because it is not fully merged.`,
+                  }
+                  refreshAfterSwitchChange(actionDir)
+                  changed.Fire()
+                  return
+                }
+                deleteRes = await runGit(dir, ["branch", "-D", "--", name], 30)
+                if (store.activeDir !== actionDir) return
+                forced = true
+              }
+              if (!deleteRes.ok) {
+                const detail = String(deleteRes.stderr || deleteRes.stdout || deleteRes.error || "Could not delete branch.").trim()
+                store.branchAction = { busy: false, error: detail.slice(0, 500), message: null }
+              } else {
+                store.branchAction = {
+                  busy: false,
+                  error: null,
+                  message: `Switched to ${MAIN_BRANCH} and ${forced ? "force deleted" : "deleted"} branch ${name}.`,
+                }
+              }
+            } catch (error) {
+              if (store.activeDir !== actionDir) return
+              store.branchAction = {
+                busy: false,
+                error: String(error.message || error).slice(0, 500),
+                message: null,
+              }
+            }
+            if (switched) refreshAfterSwitchChange(actionDir)
+            changed.Fire()
+          })
+        }
+
         function placePromptInComposer(dir, prompt, successMessage) {
           try {
             if (Composer?.Active?.() && Composer?.SetText) {
@@ -3580,7 +3709,7 @@
           )
         }
 
-        return { loadBranchesData, refreshBranches, fetchBranchesRemote, runBranchAction, checkoutBranch, createBranch, deleteBranch, mergeToMaster }
+        return { loadBranchesData, refreshBranches, fetchBranchesRemote, runBranchAction, checkoutBranch, createBranch, deleteBranch, deleteActiveBranch, mergeToMaster }
       }
 
       module.exports = {
@@ -4331,6 +4460,7 @@
           checkoutBranch: services.checkoutBranch,
           createBranch: services.createBranch,
           deleteBranch: services.deleteBranch,
+          deleteActiveBranch: services.deleteActiveBranch,
           mergeToMaster: services.mergeToMaster,
           stageEntry: services.stageEntry,
           unstageEntry: services.unstageEntry,
@@ -6130,6 +6260,16 @@
               disabled: busy,
               help: `Place a merge prompt for "${branch}" → "${MAIN_BRANCH}" in the composer`,
               onPress: view.Handler(services.mergeToMaster),
+            }),
+            ui.button({
+              key: "branch-delete-active",
+              text: "Delete branch",
+              icon: "trash",
+              size: "small",
+              variant: "ghost",
+              disabled: busy,
+              help: `Switch to "${MAIN_BRANCH}" and delete active branch "${branch}" (with confirmation)`,
+              onPress: view.Handler(services.deleteActiveBranch),
             }),
           ]
         }

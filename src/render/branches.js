@@ -321,6 +321,16 @@ function createBranchRenderers(ctx) {
         help: `Place a merge prompt for "${branch}" → "${MAIN_BRANCH}" in the composer`,
         onPress: view.Handler(services.mergeToMaster),
       }),
+      ui.button({
+        key: "branch-delete-active",
+        text: "Delete branch",
+        icon: "trash",
+        size: "small",
+        variant: "ghost",
+        disabled: busy,
+        help: `Switch to "${MAIN_BRANCH}" and delete active branch "${branch}" (with confirmation)`,
+        onPress: view.Handler(services.deleteActiveBranch),
+      }),
     ]
   }
 
