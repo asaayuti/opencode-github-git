@@ -54,34 +54,80 @@ const { classifyDiffLine } = require("../parsers")
 function createBranchRenderers(ctx) {
   const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
 
-  function renderBranchesMeta() {
+  function renderBranchesSection(view, branchBuckets) {
     const branchesState = store.branchesState
-    const isReady = branchesState.status === "ready"
-    if (!isReady && !branchesState.fetchError) return []
-    const branchLabel = branchesState.currentBranch || (branchesState.detached ? "HEAD (detached)" : "HEAD")
-    const localCount = branchesState.local?.length || 0
-    const remoteCount = branchesState.remote?.length || 0
-    return [
-      ui.col({ w: "full", gap: 4, px: 10, py: 5, fill: "surface-1", border: "border-weak", borderSides: [1, 0, 0, 0] }, [
-        ...(isReady
-          ? [
-              ui.row({ gap: 6, align: "center", wrap: true }, [
-                ui.text(shortDirName(branchesState.repoRoot), { size: 11, weight: "medium", color: "text-weak" }),
-                ui.text("·", { size: 11, color: "text-weak" }),
-                ui.text(branchLabel, { size: 11, mono: true, color: "text-weak" }),
-                ui.text(`· ${localCount} local`, { size: 11, tabular: true, color: "text-weak" }),
-                ui.text(`· ${remoteCount} remote`, { size: 11, tabular: true, color: "text-weak" }),
-                ...(branchesState.initial
-                  ? [ui.text("(no commits yet)", { size: 11, color: "text-weak" })]
-                  : []),
-              ]),
-            ]
-          : []),
-        ...(branchesState.fetchError
-          ? [ui.text(`Fetch failed: ${branchesState.fetchError}`, { size: 11, color: "#f85149", wrap: true })]
+    const branchesReady = branchesState.status === "ready"
+    const collapsed = Boolean(store.branchesSectionCollapsed)
+    const total = branchesReady ? (branchBuckets?.all?.length || 0) : null
+    const entries = [
+      ui.row({
+        key: "log-branches-header",
+        w: "full",
+        gap: 6,
+        px: 10,
+        py: 5,
+        align: "center",
+        fill: "surface-1",
+        border: "border-weak",
+        borderSides: [1, 0, 0, 0],
+      }, [
+        ui.icon(collapsed ? "chevron-right" : "chevron-down", { size: 13, color: "text-weak" }),
+        ui.button({
+          key: "log-branches-toggle",
+          text: "Branches",
+          label: total !== null ? `Branches (${total})` : "Branches",
+          help: collapsed ? "Show branches" : "Hide branches",
+          minW: 0,
+          variant: "ghost",
+          onPress: view.Handler(() => {
+            store.branchesSectionCollapsed = !collapsed
+            changed.Fire()
+          }),
+        }),
+        ...(total !== null
+          ? [ui.text(String(total), { size: 11, tabular: true, color: "text-weak" })]
           : []),
       ]),
     ]
+    if (collapsed) return entries
+    if (branchesState.status === "no-workspace") {
+      entries.push(ui.text("Open a workspace folder to manage branches.", { px: 10, py: 10, color: "text-weak" }))
+      return entries
+    }
+    if (branchesState.status === "idle" || branchesState.status === "loading") {
+      entries.push(ui.text("Loading branches…", { px: 10, py: 10, color: "text-weak" }))
+      return entries
+    }
+    if (branchesState.status === "error") {
+      entries.push(ui.text("Could not load Git branches.", { px: 10, pt: 10 }))
+      entries.push(ui.text(branchesState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }))
+      return entries
+    }
+    entries.push(ui.row({
+      key: "log-branches-scopes",
+      w: "full",
+      gap: 4,
+      px: 6,
+      py: 6,
+      align: "center",
+      fill: "surface-1",
+      wrap: true,
+    }, BRANCHES_SCOPES.map(({ id, label }) => {
+      const count = branchBuckets?.[id]?.length || 0
+      return ui.button({
+        key: `log-branches-scope-${id}`,
+        text: `${label}  ${count}`,
+        pressed: store.branchesScope === id,
+        variant: store.branchesScope === id ? "neutral" : "ghost-muted",
+        onPress: view.Handler(() => {
+          store.branchesScope = id
+          resetVisible()
+        }),
+      })
+    })))
+    entries.push(...renderCreateBranchBar(view))
+    entries.push(...renderBranchRows(view, branchBuckets?.[store.branchesScope] || branchBuckets?.all || []))
+    return entries
   }
 
   function renderCreateBranchBar(view) {
@@ -140,7 +186,8 @@ function createBranchRenderers(ctx) {
       return [ui.text(emptyText, { px: 10, py: 10, color: "text-weak" })]
     }
     const busy = Boolean(store.branchAction?.busy)
-    const entries = branches.slice(0, store.visible).map((branch) => {
+    const visibleBranches = store.branchesVisible ?? store.visible
+    const entries = branches.slice(0, visibleBranches).map((branch) => {
       const isRemote = branch.scope === "remote"
       const iconColor = branch.isCurrent
         ? "#3fb950"
@@ -244,12 +291,12 @@ function createBranchRenderers(ctx) {
           : []),
       ])
     })
-    if (store.visible < branches.length) {
+    if (visibleBranches < branches.length) {
       entries.push(ui.button({
         key: "show-more-branches",
         text: "Show more",
         onPress: view.Handler(() => {
-          store.visible += PAGE_SIZE
+          store.branchesVisible = visibleBranches + PAGE_SIZE
           changed.Fire()
         }),
       }))
@@ -257,7 +304,7 @@ function createBranchRenderers(ctx) {
     return entries
   }
 
-  return { renderBranchesMeta, renderCreateBranchBar, renderBranchRows }
+  return { renderBranchesSection, renderCreateBranchBar, renderBranchRows }
 }
 
 module.exports = {

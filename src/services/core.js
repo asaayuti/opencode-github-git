@@ -496,9 +496,10 @@ function createCoreServices(ctx, services) {
     } else if (store.activeSection === "code") {
       refreshCode(store.activeDir, options)
       if (store.codeFileState?.path) loadCodeFile(store.codeFileState.path, options)
-    } else if (store.activeSection === "git") refreshGit(store.activeDir, options)
-    else if (store.activeSection === "branches") refreshBranches(store.activeDir, options)
-    else if (store.activeSection === "actions") refreshActions(store.activeDir, options)
+    } else if (store.activeSection === "git") {
+      refreshGit(store.activeDir, options)
+      refreshBranches(store.activeDir, options)
+    } else if (store.activeSection === "actions") refreshActions(store.activeDir, options)
     else if (store.activeSection === "releases") refreshReleases(store.activeDir, options)
     else if (store.activeSection === "issues") refreshIssues(options)
     else refresh(options)

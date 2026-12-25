@@ -20,7 +20,7 @@ opencode plugin add github:asaayuti/opencode-github-git
 
 Panel **GitHub & Git** memiliki switcher atas **`Git | GitHub`** dengan tab section di bawahnya:
 
-- **Git:** **`Status | Log | Code | Branches`**
+- **Git:** **`Status | Log | Code`**
 - **GitHub:** **`Issues | PR | Actions | Releases`**
 
 Halaman default saat panel pertama dibuka adalah **Git** dengan section aktif **Status**; setiap halaman mengingat section terakhirnya saat berpindah antara Git dan GitHub.
@@ -29,10 +29,13 @@ Halaman default saat panel pertama dibuka adalah **Git** dengan section aktif **
   - Menjelajahi working tree repositori lokal dari root Git (file tracked ditambah file untracked yang tidak di-ignore, tanpa file terhapus dan `.git`).
   - Daftar alfabetis dengan folder di atas, filter pencarian, paginasi **Show more**, breadcrumb yang bisa diklik + tombol **Back**, dan indikator branch aktif.
   - Klik file untuk membuka pratinjau read-only dengan nomor baris (maksimal 400 baris, 400 karakter per baris, 256 KiB; file biner terdeteksi dan pratinjau yang terpotong menampilkan catatan).
-- **Log** (Git Log)
+- **Log** (Git Log + Branches)
   - Menampilkan hingga 200 commit terbaru untuk scope **`Local`** dan **`Remote`**.
-  - Baris ringkasan menampilkan nama repo, branch aktif, ref remote, serta status sinkronisasi (`ahead`/`behind`).
-  - Tombol **`Fetch`** untuk menjalankan `git fetch` secara manual (tidak ada auto-fetch).
+  - Baris ringkasan menampilkan nama repo, branch aktif, ref remote, serta status sinkronisasi (`ahead`/`behind`), ditambah pemilih branch untuk melihat riwayat commit branch lokal maupun remote mana pun.
+  - Section **`Branches`** yang bisa diciutkan/dibentangkan di atas daftar commit: memuat hingga 200 branch lokal dan 200 branch remote via `git for-each-ref` (tanpa ref simbolik `*/HEAD`), dengan sub-tab filter **`All`**, **`Local`**, dan **`Remote`**, badge **`Current`** / **`Remote`**, status upstream & ahead/behind, ringkasan commit terakhir, dan pencarian.
+  - Mendukung **Switch / Checkout** (otomatis membuat branch lokal *tracking* untuk branch remote), **Create** branch baru dari `HEAD` (dengan validasi nama), dan **Delete** branch lokal dengan konfirmasi destruktif (`git branch -d`, serta konfirmasi kedua sebelum force delete `-D` untuk branch yang belum ter-merge).
+  - Pencarian memfilter commit sekaligus branch.
+  - Tombol **`Fetch`** untuk menjalankan `git fetch --prune` secara manual (tidak ada auto-fetch).
   - Tautan commit/repo ke GitHub bila URL remote mengarah ke `github.com`.
 - **Status**
   - Membaca status repo dengan `git --no-optional-locks status --porcelain=v2 -z --branch`.
@@ -56,10 +59,6 @@ Halaman default saat panel pertama dibuka adalah **Git** dengan section aktif **
   - Memuat hingga 50 rilis terbaru dari repository GitHub workspace aktif lewat `gh release list --repo <owner/repo>`.
   - Sub-tab filter **`All`**, **`Latest`**, **`Draft`**, dan **`Prerelease`**, chip badge status, serta pencarian berdasarkan tag, nama, atau status.
   - Klik baris rilis untuk membuka/menutup pratinjau *release notes* inline (`gh release view`) lengkap dengan tombol **`Open on GitHub`**.
-- **Branches**
-  - Memuat hingga 200 branch lokal dan 200 branch remote via `git for-each-ref`, tanpa menyertakan ref simbolik `*/HEAD`.
-  - Sub-tab filter **`All`**, **`Local`**, dan **`Remote`**, badge **`Current`** / **`Remote`**, status upstream & ahead/behind, ringkasan commit terakhir, pencarian, serta tombol **`Fetch`** manual (`git fetch --prune`).
-  - Mendukung **Switch / Checkout** (otomatis membuat branch lokal *tracking* untuk branch remote), **Create** branch baru dari `HEAD` (dengan validasi nama), dan **Delete** branch lokal dengan konfirmasi destruktif (`git branch -d`, serta konfirmasi kedua sebelum force delete `-D` untuk branch yang belum ter-merge).
 - **Open in Editor**
   - Pemilih editor di header panel (VS Code, Cursor, Antigravity, OpenIDEA, Zed, VSCodium) dengan tombol **`Open in Editor`** untuk membuka folder workspace aktif memakai perintah CLI editor yang dipilih.
 - **Tautan repository & versi proyek di footer**
@@ -69,7 +68,7 @@ Halaman default saat panel pertama dibuka adalah **Git** dengan section aktif **
   - Versi plugin (`vX.Y.Z`), lisensi, prasyarat, serta tautan repository/releases/issues tersedia di **Settings → About → GitHub & Git**.
 - **Auto-refresh**
   - Memantau `.git`, `.git/logs`, `.git/refs/heads`, `.git/refs/remotes`, dan `Workspace.FileChanged` dengan debounce 300 ms.
-  - Perubahan commit/ref otomatis me-refresh **`Git Log`**, **`Status`**, dan **`Branches`** secara *silent* (untuk section yang sudah pernah dimuat).
+  - Perubahan commit/ref otomatis me-refresh **`Git Log`** (termasuk section **`Branches`** di dalamnya) dan **`Status`** secara *silent* (untuk section yang sudah pernah dimuat).
   - Perubahan file workspace atau `.git/index` otomatis me-refresh **`Status`** saja (termasuk diff yang sedang terbuka), dan mengantrekan ulang event yang masuk saat refresh masih berjalan.
   - Juga me-refresh **`Status`** secara *silent* saat panel difokuskan (`onFocus`) serta memakai fallback ringan setiap 3 detik **hanya** saat tab **`Status`** aktif dan jendela terlihat (tanpa me-render ulang UI bila tidak ada perubahan).
   - Mengabaikan file *noise* (`*.lock`, `objects/`, `COMMIT_EDITMSG`).

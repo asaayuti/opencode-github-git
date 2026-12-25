@@ -119,6 +119,62 @@ function createGitRenderers(ctx) {
     return entries
   }
 
+  function renderCommitsHeader(count) {
+    return ui.row({
+      key: "git-commits-header",
+      w: "full",
+      gap: 6,
+      px: 10,
+      py: 5,
+      align: "center",
+      fill: "surface-1",
+      border: "border-weak",
+      borderSides: [1, 0, 0, 0],
+    }, [
+      ui.text("Commits", { size: 12, weight: "medium" }),
+      ui.text(String(count), { size: 11, tabular: true, color: "text-weak" }),
+    ])
+  }
+
+  function renderLogBranchPicker(view) {
+    const gitState = store.gitState
+    const branchesState = store.branchesState
+    if (gitState.status !== "ready") return null
+    if (branchesState.status !== "ready" || branchesState.directory !== gitState.directory) return null
+    const branchLabel = gitState.branch || "HEAD (detached)"
+    const remoteLabel = gitState.remoteRef || (gitState.remoteUsingAllRefs ? `${gitState.remoteName}/*` : gitState.remoteName || "none")
+    const logFilter = String(store.gitBranchFilter || "")
+    const activeFilter = store.gitScope === "local"
+      ? (logFilter.startsWith("refs/heads/") ? logFilter : "")
+      : (logFilter.startsWith("refs/remotes/") ? logFilter : "")
+    const defaultLabel = store.gitScope === "local"
+      ? `Current branch (${branchLabel})`
+      : `Remote default (${remoteLabel || "none"})`
+    const scopeBranches = store.gitScope === "local"
+      ? (branchesState.local || [])
+      : (branchesState.remote || [])
+    const options = [
+      { value: "", label: defaultLabel },
+      ...scopeBranches.map((branch) => ({
+        value: branch.refname,
+        label: branch.isCurrent ? `${branch.name} (current)` : branch.name,
+      })),
+    ]
+    return ui.select({
+      key: `git-branch-picker-${store.gitScope}`,
+      label: "Show commits from",
+      value: activeFilter,
+      options,
+      onChange: view.Handler(({ value }) => {
+        if (!options.some((option) => option.value === value)) return
+        if (String(store.gitBranchFilter || "") === value) return
+        store.gitBranchFilter = value
+        resetVisible()
+        services.refreshGit(store.activeDir)
+      }),
+    })
+  }
+
   function renderGitMeta() {
     const gitState = store.gitState
     const isReady = gitState.status === "ready"
@@ -156,7 +212,7 @@ function createGitRenderers(ctx) {
     ]
   }
 
-  return { renderCommitRows, renderGitMeta }
+  return { renderCommitRows, renderCommitsHeader, renderGitMeta, renderLogBranchPicker }
 }
 
 module.exports = {

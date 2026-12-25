@@ -16,7 +16,6 @@ const {
   PAGES,
   ACTIONS_SCOPES,
   RELEASES_SCOPES,
-  BRANCHES_SCOPES,
   STATE_TABS,
   PR_STATE_TABS,
   STATUS_SCOPES,
@@ -54,7 +53,7 @@ const { classifyDiffLine } = require("../parsers")
 
 function createPanelRenderer(ctx, renderers) {
   const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
-  const { renderRows, renderIssueRows, renderCommitRows, renderGitMeta, renderDiffPreview, renderStatusEntryRow, renderCommitBox, renderStatusRows, renderStatusMeta, renderActionRows, renderReleaseNotesPreview, renderReleaseRows, renderBranchesMeta, renderCreateBranchBar, renderBranchRows, renderStashDiffPreview, renderStashBar, renderStashRows, renderCodeNavBar, renderCodeRows, renderCodeFile } = renderers
+  const { renderRows, renderIssueRows, renderCommitRows, renderCommitsHeader, renderGitMeta, renderLogBranchPicker, renderDiffPreview, renderStatusEntryRow, renderCommitBox, renderStatusRows, renderStatusMeta, renderActionRows, renderReleaseNotesPreview, renderReleaseRows, renderBranchesSection, renderStashDiffPreview, renderStashBar, renderStashRows, renderCodeNavBar, renderCodeRows, renderCodeFile } = renderers
 
   function activateSection(id) {
     const page = PAGES.find((candidate) => candidate.sections.some((section) => section.id === id))
@@ -83,8 +82,12 @@ function createPanelRenderer(ctx, renderers) {
       }
     } else if (id === "git") {
       const dir = resolveDirectory()
-      if (dir !== store.activeDir || store.gitState.status === "idle") {
-        services.refreshGit(dir)
+      const dirChanged = dir !== store.activeDir
+      const gitNeedsLoad = dirChanged || store.gitState.status === "idle"
+      const branchesNeedLoad = dirChanged || store.branchesState.status === "idle"
+      if (gitNeedsLoad || branchesNeedLoad) {
+        if (gitNeedsLoad) services.refreshGit(dir)
+        if (branchesNeedLoad) services.refreshBranches(dir)
         return
       }
     } else if (id === "actions") {
@@ -97,12 +100,6 @@ function createPanelRenderer(ctx, renderers) {
       const dir = resolveDirectory()
       if (dir !== store.activeDir || store.releasesState.status === "idle") {
         services.refreshReleases(dir)
-        return
-      }
-    } else if (id === "branches") {
-      const dir = resolveDirectory()
-      if (dir !== store.activeDir || store.branchesState.status === "idle") {
-        services.refreshBranches(dir)
         return
       }
     } else if (id === "issues") {
@@ -178,7 +175,6 @@ function createPanelRenderer(ctx, renderers) {
     const selectedEditor = EDITOR_OPTIONS.find((option) => option.value === store.openEditor) || EDITOR_OPTIONS[0]
     const isCodeTab = activeSection === "code"
     const isGitTab = activeSection === "git"
-    const isBranchesTab = activeSection === "branches"
     const isStatusTab = activeSection === "status"
     const isStashScope = isStatusTab && store.statusScope === "stash"
     const isIssuesTab = activeSection === "issues"
@@ -329,7 +325,11 @@ function createPanelRenderer(ctx, renderers) {
         content = renderTabError(view, "Could not load Git log.", gitState)
       } else if (gitState.status === "ready") {
         const rows = store.gitScope === "local" ? localCommits : remoteCommits
-        content = renderCommitRows(view, rows)
+        content = [
+          ...renderBranchesSection(view, branchBuckets),
+          renderCommitsHeader(rows.length),
+          ...renderCommitRows(view, rows),
+        ]
       }
     } else if (isActionsTab) {
       if (actionsState.status === "no-workspace") {
@@ -362,17 +362,6 @@ function createPanelRenderer(ctx, renderers) {
       } else if (releasesReady) {
         const rows = releaseBuckets[store.releasesScope] || releaseBuckets.all
         content = renderReleaseRows(view, rows)
-      }
-    } else if (isBranchesTab) {
-      if (branchesState.status === "no-workspace") {
-        content = [ui.text("Open a workspace folder to view its Git branches.", { px: 10, py: 10, color: "text-weak" })]
-      } else if (branchesState.status === "idle" || branchesState.status === "loading") {
-        content = [ui.text("Loading branches…", { px: 10, py: 10 })]
-      } else if (branchesState.status === "error") {
-        content = renderTabError(view, "Could not load Git branches.", branchesState)
-      } else if (branchesReady) {
-        const rows = branchBuckets[store.branchesScope] || branchBuckets.all
-        content = renderBranchRows(view, rows)
       }
     } else if (isIssuesTab) {
       if (issueState.status === "idle" || issueState.status === "loading") {
@@ -410,49 +399,43 @@ function createPanelRenderer(ctx, renderers) {
       : isStatusTab
         ? (isStashScope ? stashState.status === "loading" : statusState.status === "loading")
         : isGitTab
-          ? gitState.status === "loading"
-          : isBranchesTab
-            ? branchesState.status === "loading"
-            : isActionsTab
-              ? actionsState.status === "loading"
-              : isReleasesTab
-                ? releasesState.status === "loading"
-                : isIssuesTab
-                  ? issueState.status === "loading"
-                  : state.status === "loading"
+          ? gitState.status === "loading" || branchesState.status === "loading"
+          : isActionsTab
+            ? actionsState.status === "loading"
+            : isReleasesTab
+              ? releasesState.status === "loading"
+              : isIssuesTab
+                ? issueState.status === "loading"
+                : state.status === "loading"
     const headerTitle = isCodeTab
       ? "Code"
       : isStatusTab
         ? "Git status"
         : isGitTab
           ? "Git log"
-          : isBranchesTab
-            ? "Branches"
-            : isActionsTab
-              ? "GitHub Actions"
-              : isReleasesTab
-                ? "Releases"
-                : isIssuesTab
-                  ? "Authored issues"
-                  : "Authored by me"
+          : isActionsTab
+            ? "GitHub Actions"
+            : isReleasesTab
+              ? "Releases"
+              : isIssuesTab
+                ? "Authored issues"
+                : "Authored by me"
     const headerGithubUrl = isCodeTab
       ? (codeGithubUrl || "")
       : isStatusTab && statusState.githubRepoUrl
         ? statusState.githubRepoUrl
-        : isGitTab && gitState.githubRepoUrl
-          ? gitState.githubRepoUrl
-          : isBranchesTab && branchesState.githubRepoUrl
-            ? branchesState.githubRepoUrl
-            : isActionsTab && actionsState.githubRepoUrl
-              ? `${actionsState.githubRepoUrl}/actions`
-              : isReleasesTab && releasesState.githubRepoUrl
-                ? `${releasesState.githubRepoUrl}/releases`
-                : isIssuesTab
-                  ? ISSUES_SEARCH_URL
-                  : SEARCH_URL
+        : isGitTab && (gitState.githubRepoUrl || branchesState.githubRepoUrl)
+          ? (gitState.githubRepoUrl || branchesState.githubRepoUrl)
+          : isActionsTab && actionsState.githubRepoUrl
+            ? `${actionsState.githubRepoUrl}/actions`
+            : isReleasesTab && releasesState.githubRepoUrl
+              ? `${releasesState.githubRepoUrl}/releases`
+              : isIssuesTab
+                ? ISSUES_SEARCH_URL
+                : SEARCH_URL
     const headerGithubLabel = isCodeTab
       ? "View repository on GitHub"
-      : (isStatusTab && statusState.githubRepoUrl) || (isGitTab && gitState.githubRepoUrl) || (isBranchesTab && branchesState.githubRepoUrl)
+      : (isStatusTab && statusState.githubRepoUrl) || (isGitTab && (gitState.githubRepoUrl || branchesState.githubRepoUrl))
         ? "View repository on GitHub"
         : isActionsTab && actionsState.githubRepoUrl
           ? "View Actions on GitHub"
@@ -471,7 +454,7 @@ function createPanelRenderer(ctx, renderers) {
       (isGitTab && gitState.status === "ready" && gitState.directory === store.activeDir
         ? gitState.githubRepoUrl
         : null) ||
-      (isBranchesTab && branchesState.status === "ready" && branchesState.directory === store.activeDir
+      (isGitTab && branchesState.status === "ready" && branchesState.directory === store.activeDir
         ? branchesState.githubRepoUrl
         : null) ||
       (isActionsTab && actionsState.status === "ready" && actionsState.directory === store.activeDir
@@ -528,45 +511,40 @@ function createPanelRenderer(ctx, renderers) {
         ? (isStashScope && stashReady && Boolean(stashState.limited))
         : isGitTab
           ? gitState.status === "ready" && gitState.limited?.[store.gitScope]
-          : isBranchesTab
-            ? branchesReady && Boolean(branchesState.limited)
-            : isActionsTab
-              ? actionsReady && Boolean(actionsState.limited)
-              : isReleasesTab
-                ? releasesReady && Boolean(releasesState.limited)
-                : isIssuesTab
-                  ? Boolean(issueState.limited)
-                  : Boolean(state.limited)
+          : isActionsTab
+            ? actionsReady && Boolean(actionsState.limited)
+            : isReleasesTab
+              ? releasesReady && Boolean(releasesState.limited)
+              : isIssuesTab
+                ? Boolean(issueState.limited)
+                : Boolean(state.limited)
+    const showBranchesLimitNote = isGitTab && branchesReady && Boolean(branchesState.limited)
     const searchLabel = isCodeTab
       ? "Filter files"
       : isStatusTab
         ? (isStashScope ? "Filter stashes" : "Filter changed files")
         : isGitTab
-          ? "Filter commits"
-          : isBranchesTab
-            ? "Filter branches"
-            : isActionsTab
-              ? "Filter workflow runs"
-              : isReleasesTab
-                ? "Filter releases"
-                : isIssuesTab
-                  ? "Filter issues"
-                  : "Filter pull requests"
+          ? "Filter log and branches"
+          : isActionsTab
+            ? "Filter workflow runs"
+            : isReleasesTab
+              ? "Filter releases"
+              : isIssuesTab
+                ? "Filter issues"
+                : "Filter pull requests"
     const searchPlaceholder = isCodeTab
       ? "Filter by file or folder name"
       : isStatusTab
         ? (isStashScope ? "Filter by ref, message, or hash" : "Filter by path or status (e.g. modified, staged, untracked)")
         : isGitTab
-          ? "Filter by message, hash, author, or ref"
-          : isBranchesTab
-            ? "Filter by branch name, upstream, hash, or subject"
-            : isActionsTab
-              ? "Filter by workflow, title, branch, event, sha, or status"
-              : isReleasesTab
-                ? "Filter by tag, name, latest, draft, or prerelease"
-                : isIssuesTab
-                  ? "Filter by title, repository, #number, author, or label"
-                  : "Filter by title, repository, #number, or draft"
+          ? "Filter commits or branches by message, hash, author, ref, or subject"
+          : isActionsTab
+            ? "Filter by workflow, title, branch, event, sha, or status"
+            : isReleasesTab
+              ? "Filter by tag, name, latest, draft, or prerelease"
+              : isIssuesTab
+                ? "Filter by title, repository, #number, author, or label"
+                : "Filter by title, repository, #number, or draft"
 
     const hasConflicts = Boolean(statusState.groups?.conflicts?.length) || store.statusScope === "conflicts"
     const visibleStatusScopes = STATUS_SCOPES.filter(({ id }) => id !== "conflicts" || hasConflicts)
@@ -686,36 +664,6 @@ function createPanelRenderer(ctx, renderers) {
               })
             }),
           ])
-      : isBranchesTab
-        ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1", wrap: true }, [
-            ...BRANCHES_SCOPES.map(({ id, label }) => {
-              const count = branchBuckets[id]?.length || 0
-              return ui.button({
-                key: `branches-scope-${id}`,
-                text: branchesReady ? `${label}  ${count}` : label,
-                pressed: store.branchesScope === id,
-                variant: store.branchesScope === id ? "neutral" : "ghost-muted",
-                onPress: view.Handler(() => {
-                  store.branchesScope = id
-                  resetVisible()
-                }),
-              })
-            }),
-            ui.spacer({ grow: 1 }),
-            ui.button({
-              key: "branches-fetch",
-              text: branchesState.fetching ? "Fetching…" : "Fetch",
-              icon: "download",
-              size: "small",
-              variant: "ghost",
-              loading: branchesState.fetching,
-              disabled: !branchesReady || !branchesState.remoteName || branchesState.fetching,
-              help: branchesState.remoteName
-                ? `Fetch updates and prune deleted branches from ${branchesState.remoteName}`
-                : "No Git remote configured",
-              onPress: view.Handler(services.fetchBranchesRemote),
-            }),
-          ])
       : isGitTab
         ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1" }, [
             ...GIT_SCOPES.map(({ id, label }) => {
@@ -780,7 +728,9 @@ function createPanelRenderer(ctx, renderers) {
 
     return ui.col({ w: "full", h: "full", gap: 8, px: 12, py: 12 }, [
       ui.row({ gap: 6, align: "center", wrap: true }, [
-        ui.text(headerTitle, { size: 20, weight: "semibold", grow: 1 }),
+        ui.text(headerTitle, { size: 20, weight: "semibold", noWrap: true }),
+        ...(isGitTab ? [renderLogBranchPicker(view)].filter(Boolean) : []),
+        ui.spacer({ grow: 1 }),
         ui.select({
           label: "Editor",
           value: selectedEditor.value,
@@ -881,9 +831,7 @@ function createPanelRenderer(ctx, renderers) {
                   ? (actionsReady ? matchingActions.length : null)
                   : id === "releases"
                     ? (releasesReady ? matchingReleases.length : null)
-                    : id === "branches"
-                      ? (branchesReady ? branchBuckets.all.length : null)
-                      : (gitState.status === "ready" ? (store.gitScope === "local" ? localCommits.length : remoteCommits.length) : null)
+                    : (gitState.status === "ready" ? (store.gitScope === "local" ? localCommits.length : remoteCommits.length) : null)
         return ui.button({
           key: `section-${id}`,
           text: count !== null ? `${label}  ${count}` : label,
@@ -912,8 +860,6 @@ function createPanelRenderer(ctx, renderers) {
         ...(isStatusTab ? renderStatusMeta() : []),
         ...(isStatusTab && !isStashScope ? renderCommitBox(view) : []),
         ...(isStashScope ? renderStashBar(view) : []),
-        ...(isBranchesTab ? renderBranchesMeta() : []),
-        ...(isBranchesTab ? renderCreateBranchBar(view) : []),
         ...(isGitTab ? renderGitMeta() : []),
         ui.col({
           key: isCodeTab
@@ -921,16 +867,14 @@ function createPanelRenderer(ctx, renderers) {
             : isStatusTab
               ? `status-${store.statusScope}-${statusState.directory}`
               : isGitTab
-                ? `git-${store.gitScope}-${gitState.directory}`
-                : isBranchesTab
-                  ? `branches-${store.branchesScope}-${branchesState.directory}`
-                  : isActionsTab
-                    ? `actions-${store.actionsScope}-${actionsState.directory}`
-                    : isReleasesTab
-                      ? `releases-${store.releasesScope}-${releasesState.directory}`
-                      : isIssuesTab
-                        ? `issues-${store.issueScope}`
-                        : store.selectedTab,
+                ? `git-${store.gitScope}-${store.gitBranchFilter || "default"}-${store.branchesScope}-${store.branchesSectionCollapsed ? "collapsed" : "expanded"}-${gitState.directory}`
+                : isActionsTab
+                  ? `actions-${store.actionsScope}-${actionsState.directory}`
+                  : isReleasesTab
+                    ? `releases-${store.releasesScope}-${releasesState.directory}`
+                    : isIssuesTab
+                      ? `issues-${store.issueScope}`
+                      : store.selectedTab,
           w: "full",
           grow: 1,
           minH: 0,
@@ -944,8 +888,6 @@ function createPanelRenderer(ctx, renderers) {
                 ? `Showing up to ${STASH_LIMIT} recent stashes.`
                 : isGitTab
                   ? `Showing up to ${GIT_LOG_LIMIT} recent commits.`
-                : isBranchesTab
-                  ? `Showing up to ${BRANCHES_LIMIT} local and ${BRANCHES_LIMIT} remote branches.`
                   : isActionsTab
                     ? `Showing up to ${ACTIONS_LIMIT} recent workflow runs.`
                     : isReleasesTab
@@ -956,6 +898,9 @@ function createPanelRenderer(ctx, renderers) {
               { color: "text-weak" },
             ),
           ]
+        : []),
+      ...(showBranchesLimitNote
+        ? [ui.text(`Showing up to ${BRANCHES_LIMIT} local and ${BRANCHES_LIMIT} remote branches.`, { color: "text-weak" })]
         : []),
       ...(footerGithubRepoUrl || footerProjectVersion || footerPluginVersion
         ? [

@@ -43,7 +43,6 @@ const PAGES = [
       { id: "status", label: "Status" },
       { id: "git", label: "Log" },
       { id: "code", label: "Code" },
-      { id: "branches", label: "Branches" },
     ],
   },
   {

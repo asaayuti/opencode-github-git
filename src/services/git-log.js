@@ -53,7 +53,14 @@ function createGitLogServices(ctx, services) {
   const syncRepoInfo = (...args) => services.syncRepoInfo(...args)
   const refreshBranches = (...args) => services.refreshBranches(...args)
 
-  async function loadGitData(dir) {
+  async function loadGitData(dir, options) {
+    const requestedBranchRef = String(options?.branchRef || "").trim()
+    const branchScope = options?.branchScope === "local" || options?.branchScope === "remote"
+      ? options.branchScope
+      : ""
+    const localFilterRef = branchScope === "local" && requestedBranchRef ? requestedBranchRef : ""
+    const remoteFilterRef = branchScope === "remote" && requestedBranchRef ? requestedBranchRef : ""
+
     const topResult = await runGit(dir, ["rev-parse", "--show-toplevel"])
     if (!topResult.ok) {
       const detail = String(topResult.stderr || topResult.error || "").trim()
@@ -102,17 +109,15 @@ function createGitLogServices(ctx, services) {
       : { ok: false, stdout: "" }
     const githubRepoUrl = remoteUrlRes.ok ? parseGithubRepoUrl(remoteUrlRes.stdout) : null
 
-    const localLogPromise = runGit(repoRoot, [
-      "log", `--max-count=${GIT_LOG_LIMIT}`, `--format=${GIT_LOG_FORMAT}`, "HEAD",
-    ])
-    const remoteLogPromise = remoteRef
-      ? runGit(repoRoot, [
-          "log", `--max-count=${GIT_LOG_LIMIT}`, `--format=${GIT_LOG_FORMAT}`, remoteRef,
-        ])
-      : remoteName
-        ? runGit(repoRoot, [
-            "log", `--max-count=${GIT_LOG_LIMIT}`, `--format=${GIT_LOG_FORMAT}`, `--remotes=${remoteName}`,
-          ])
+    const logArgs = (refOrFlag) => [
+      "log", `--max-count=${GIT_LOG_LIMIT}`, `--format=${GIT_LOG_FORMAT}`, refOrFlag,
+    ]
+    const remoteDefaultArg = remoteRef ? remoteRef : remoteName ? `--remotes=${remoteName}` : ""
+    const localLogPromise = runGit(repoRoot, logArgs(localFilterRef || "HEAD"))
+    const remoteLogPromise = remoteFilterRef
+      ? runGit(repoRoot, logArgs(remoteFilterRef))
+      : remoteDefaultArg
+        ? runGit(repoRoot, logArgs(remoteDefaultArg))
         : Promise.resolve({ ok: true, stdout: "", stderr: "" })
     const revListPromise = remoteRef
       ? runGit(repoRoot, ["rev-list", "--left-right", "--count", `HEAD...${remoteRef}`])
@@ -124,19 +129,40 @@ function createGitLogServices(ctx, services) {
       revListPromise,
     ])
 
+    let logBranchRef = ""
     let localCommits = []
     if (localLogRes.ok) {
       localCommits = parseGitLog(localLogRes.stdout)
-    } else if (!/does not have any commits yet|ambiguous argument 'HEAD'/i.test(String(localLogRes.stderr || ""))) {
-      throw new Error(String(localLogRes.stderr || localLogRes.error || "Failed to read local git log.").trim())
+      if (localFilterRef) logBranchRef = localFilterRef
+    } else {
+      const localError = String(localLogRes.stderr || "")
+      if (localFilterRef) {
+        const fallbackRes = await runGit(repoRoot, logArgs("HEAD"))
+        if (fallbackRes.ok) {
+          localCommits = parseGitLog(fallbackRes.stdout)
+        } else if (!/does not have any commits yet|ambiguous argument 'HEAD'/i.test(String(fallbackRes.stderr || ""))) {
+          throw new Error(String(fallbackRes.stderr || fallbackRes.error || "Failed to read local git log.").trim())
+        }
+      } else if (!/does not have any commits yet|ambiguous argument 'HEAD'/i.test(localError)) {
+        throw new Error(String(localLogRes.stderr || localLogRes.error || "Failed to read local git log.").trim())
+      }
     }
 
     let remoteCommits = []
     let remoteUsingAllRefs = false
     if (remoteLogRes.ok) {
       remoteCommits = parseGitLog(remoteLogRes.stdout)
-      if (!remoteRef && remoteName && remoteCommits.length > 0) {
+      if (remoteFilterRef) logBranchRef = remoteFilterRef
+      else if (!remoteRef && remoteName && remoteCommits.length > 0) {
         remoteUsingAllRefs = true
+      }
+    } else if (remoteFilterRef && remoteDefaultArg) {
+      const fallbackRes = await runGit(repoRoot, logArgs(remoteDefaultArg))
+      if (fallbackRes.ok) {
+        remoteCommits = parseGitLog(fallbackRes.stdout)
+        if (!remoteRef && remoteName && remoteCommits.length > 0) {
+          remoteUsingAllRefs = true
+        }
       }
     }
 
@@ -149,6 +175,7 @@ function createGitLogServices(ctx, services) {
       remoteName,
       remoteRef,
       remoteUsingAllRefs,
+      logBranchRef,
       githubRepoUrl,
       aheadBehind: revListRes.ok ? parseAheadBehind(revListRes.stdout) : null,
       commits: {
@@ -162,6 +189,20 @@ function createGitLogServices(ctx, services) {
       fetching: false,
       fetchError: null,
     }
+  }
+
+  function getRequestedBranchFilter() {
+    const branchRef = String(store.gitBranchFilter || "").trim()
+    if (branchRef.startsWith("refs/heads/")) return { branchRef, branchScope: "local" }
+    if (branchRef.startsWith("refs/remotes/")) return { branchRef, branchScope: "remote" }
+    return { branchRef: "", branchScope: "" }
+  }
+
+  function reconcileBranchFilter(requestedRef, next) {
+    if (!requestedRef) return
+    if (store.gitBranchFilter !== requestedRef) return
+    if (next.logBranchRef === requestedRef) return
+    store.gitBranchFilter = ""
   }
 
   function refreshGit(targetDir, options) {
@@ -178,6 +219,7 @@ function createGitLogServices(ctx, services) {
     if (silent && (runtime.gitInFlight || store.gitState.status === "loading" || store.gitState.fetching)) return
     const reqId = ++runtime.gitReqId
     runtime.gitInFlight = true
+    const requestedFilter = getRequestedBranchFilter()
     const hadReady = store.gitState.directory === dir && store.gitState.status === "ready"
     const preserveFetching = store.gitState.directory === dir && store.gitState.fetching
     if (!silent || !hadReady) {
@@ -192,8 +234,9 @@ function createGitLogServices(ctx, services) {
     }
     task.spawn(async () => {
       try {
-        const next = await loadGitData(dir)
+        const next = await loadGitData(dir, requestedFilter)
         if (reqId !== runtime.gitReqId) return
+        reconcileBranchFilter(requestedFilter.branchRef, next)
         store.gitState = { ...next, fetching: false }
         runtime.gitInFlight = false
         syncRepoInfo(dir, next.githubRepoUrl)
@@ -220,6 +263,7 @@ function createGitLogServices(ctx, services) {
     const reqId = ++runtime.gitReqId
     runtime.gitInFlight = true
     const remoteName = store.gitState.remoteName
+    const requestedFilter = getRequestedBranchFilter()
     store.gitState = { ...store.gitState, fetching: true, fetchError: null }
     changed.Fire()
     task.spawn(async () => {
@@ -233,8 +277,9 @@ function createGitLogServices(ctx, services) {
           changed.Fire()
           return
         }
-        const next = await loadGitData(store.gitState.directory || dir)
+        const next = await loadGitData(store.gitState.directory || dir, requestedFilter)
         if (reqId !== runtime.gitReqId) return
+        reconcileBranchFilter(requestedFilter.branchRef, next)
         runtime.gitInFlight = false
         store.gitState = { ...next, fetching: false, fetchError: null }
         syncRepoInfo(store.gitState.directory || dir, next.githubRepoUrl)

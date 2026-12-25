@@ -20,7 +20,7 @@ opencode plugin add github:asaayuti/opencode-github-git
 
 The **GitHub & Git** panel has a top switcher **`Git | GitHub`** with section tabs underneath:
 
-- **Git:** **`Status | Log | Code | Branches`**
+- **Git:** **`Status | Log | Code`**
 - **GitHub:** **`Issues | PR | Actions | Releases`**
 
 The default active page when the panel first opens is **Git**, with **Status** active; each page remembers its last active section when switching between Git and GitHub.
@@ -29,10 +29,13 @@ The default active page when the panel first opens is **Git**, with **Status** a
   - Browses the local repository working tree from the Git root (tracked files plus untracked non-ignored files, excluding deleted files and `.git`).
   - Folders-first alphabetical listing with search filtering, **Show more** pagination, clickable breadcrumb + **Back** navigation, and current branch indicator.
   - Click a file to open a read-only preview with line numbers (up to 400 lines, 400 characters per line, 256 KiB; binary files are detected and truncated previews show a notice).
-- **Log** (Git Log)
+- **Log** (Git Log + Branches)
   - Displays up to 200 recent commits for both **`Local`** and **`Remote`** scopes.
-  - Summary bar showing repository name, active branch, remote ref, and sync status (`ahead`/`behind`).
-  - Manual **`Fetch`** button to run `git fetch` (no auto-fetch).
+  - Summary bar showing repository name, active branch, remote ref, and sync status (`ahead`/`behind`), plus a branch picker to view the commit history of any local or remote branch.
+  - Collapsible **`Branches`** section above the commit list: lists up to 200 local and 200 remote branches via `git for-each-ref` (excluding symbolic `*/HEAD` refs), with **`All`**, **`Local`**, and **`Remote`** filter sub-tabs, **`Current`** / **`Remote`** badges, upstream & ahead/behind tracking status, last commit summary, and search.
+  - Supports **Switch / Checkout** (creating a local tracking branch for remote branches), **Create** a new branch from `HEAD` (with validation), and **Delete** local branches via destructive confirmation (`git branch -d`, prompting a second confirmation before force deleting unmerged branches with `-D`).
+  - Search filters both commits and branches.
+  - Manual **`Fetch`** button to run `git fetch --prune` (no auto-fetch).
   - Commit and repository links to GitHub when the remote points to `github.com`.
 - **Status**
   - Reads repository status with `git --no-optional-locks status --porcelain=v2 -z --branch`.
@@ -56,10 +59,6 @@ The default active page when the panel first opens is **Git**, with **Status** a
   - Lists up to 50 recent releases for the active GitHub repository via `gh release list --repo <owner/repo>`.
   - **`All`**, **`Latest`**, **`Draft`**, and **`Prerelease`** filter sub-tabs, badges, and search by tag, name, or status.
   - Click any release row to toggle inline release notes preview (`gh release view`) with an **`Open on GitHub`** button.
-- **Branches**
-  - Lists up to 200 local and 200 remote Git branches via `git for-each-ref`, excluding symbolic `*/HEAD` refs.
-  - **`All`**, **`Local`**, and **`Remote`** filter sub-tabs, **`Current`** / **`Remote`** badges, upstream & ahead/behind tracking status, last commit summary, search, and manual **`Fetch`** (`git fetch --prune`).
-  - Supports **Switch / Checkout** (creating a local tracking branch for remote branches), **Create** a new branch from `HEAD` (with validation), and **Delete** local branches via destructive confirmation (`git branch -d`, prompting a second confirmation before force deleting unmerged branches with `-D`).
 - **Open in Editor**
   - Editor selector in the panel header (VS Code, Cursor, Antigravity, OpenIDEA, Zed, VSCodium) with an **`Open in Editor`** button that opens the active workspace folder using the selected editor's CLI command.
 - **Repository link & project version in footer**
@@ -69,7 +68,7 @@ The default active page when the panel first opens is **Git**, with **Status** a
   - The plugin version (`vX.Y.Z`), license, requirements, and repository/release/issue links live in **Settings → About → GitHub & Git**.
 - **Auto-refresh**
   - Watches `.git`, `.git/logs`, `.git/refs/heads`, `.git/refs/remotes`, and `Workspace.FileChanged` with a 300 ms debounce.
-  - Commit and ref changes silently refresh **`Git Log`**, **`Status`**, and **`Branches`** (for sections that have already been loaded).
+  - Commit and ref changes silently refresh **`Git Log`** (including its **`Branches`** section) and **`Status`** (for sections that have already been loaded).
   - Workspace file edits and `.git/index` changes silently refresh **`Status`** only (including any currently expanded diff), queuing follow-up changes that arrive while a refresh is already in flight.
   - Also refreshes **`Status`** silently on panel focus and every 3 seconds as a lightweight fallback while the **`Status`** tab is active and the window is visible (skipping UI updates when nothing changed).
   - Ignores noise files (`*.lock`, `objects/`, `COMMIT_EDITMSG`).
