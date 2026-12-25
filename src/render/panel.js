@@ -52,7 +52,7 @@ const { classifyDiffLine } = require("../parsers")
 
 function createPanelRenderer(ctx, renderers) {
   const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
-  const { renderRows, renderIssueRows, renderCommitRows, renderCommitsHeader, renderGitMeta, renderBranchPicker, renderDiffPreview, renderStatusEntryRow, renderCommitBox, renderStatusRows, renderStatusMeta, renderActionRows, renderReleaseNotesPreview, renderReleaseRows, renderBranchesSection, renderStashDiffPreview, renderStashBar, renderStashRows, renderCodeNavBar, renderCodeRows, renderCodeFile } = renderers
+  const { renderRows, renderIssueRows, renderCommitRows, renderCommitsHeader, renderGitMeta, renderBranchPicker, renderDiffPreview, renderStatusEntryRow, renderCommitBox, renderStatusRows, renderStatusMeta, renderActionRows, renderReleaseNotesPreview, renderReleaseRows, renderBranchesSection, renderBranchHeaderActions, renderStashDiffPreview, renderStashBar, renderStashRows, renderCodeNavBar, renderCodeRows, renderCodeFile } = renderers
 
   function activateSection(id) {
     const page = PAGES.find((candidate) => candidate.sections.some((section) => section.id === id))
@@ -728,6 +728,7 @@ function createPanelRenderer(ctx, renderers) {
       ui.row({ gap: 6, align: "center", wrap: true }, [
         ui.text(headerTitle, { size: 20, weight: "semibold", noWrap: true }),
         renderBranchPicker(view),
+        ...renderBranchHeaderActions(view),
         ui.spacer({ grow: 1 }),
         ui.openInButton({
           key: "open-in-editor",

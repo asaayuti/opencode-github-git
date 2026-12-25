@@ -8,6 +8,7 @@ const {
   RELEASES_LIMIT,
   GIT_LOG_LIMIT,
   BRANCHES_LIMIT,
+  MAIN_BRANCH,
   STASH_LIMIT,
   MAX_DIFF_LINES,
   MAX_ISSUE_LABELS,
@@ -299,7 +300,31 @@ function createBranchRenderers(ctx) {
     return entries
   }
 
-  return { renderBranchesSection, renderCreateBranchBar, renderBranchRows }
+  const activeBranch = () => {
+    const state = store.branchesState
+    if (state.status !== "ready" || state.detached) return ""
+    const name = String(state.currentBranch || "").trim()
+    return !name || name === MAIN_BRANCH ? "" : name
+  }
+
+  function renderBranchHeaderActions(view) {
+    const branch = activeBranch()
+    if (!branch) return []
+    const busy = Boolean(store.branchAction?.busy)
+    return [
+      ui.button({
+        key: "branch-merge-master",
+        text: "Merge to master",
+        size: "small",
+        variant: "ghost",
+        disabled: busy,
+        help: `Place a merge prompt for "${branch}" → "${MAIN_BRANCH}" in the composer`,
+        onPress: view.Handler(services.mergeToMaster),
+      }),
+    ]
+  }
+
+  return { renderBranchesSection, renderCreateBranchBar, renderBranchRows, renderBranchHeaderActions }
 }
 
 module.exports = {

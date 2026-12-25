@@ -9,6 +9,7 @@
       const RELEASES_LIMIT = 50
       const GIT_LOG_LIMIT = 200
       const BRANCHES_LIMIT = 200
+      const MAIN_BRANCH = "master"
       const STASH_LIMIT = 50
       const MAX_RELEASE_NOTES_CHARS = 8000
       const PLUGIN_VERSION = typeof __OPENCODE_PLUGIN_VERSION__ === "string"
@@ -193,6 +194,7 @@
         RELEASES_LIMIT,
         GIT_LOG_LIMIT,
         BRANCHES_LIMIT,
+        MAIN_BRANCH,
         STASH_LIMIT,
         MAX_DIFF_LINES,
         MAX_DIFF_LINE_LENGTH,
@@ -3100,6 +3102,7 @@
         RELEASES_LIMIT,
         GIT_LOG_LIMIT,
         BRANCHES_LIMIT,
+        MAIN_BRANCH,
         STASH_LIMIT,
         CODE_MAX_LINES,
         CODE_MAX_LINE_LENGTH,
@@ -3521,7 +3524,63 @@
           })
         }
 
-        return { loadBranchesData, refreshBranches, fetchBranchesRemote, runBranchAction, checkoutBranch, createBranch, deleteBranch }
+        function placePromptInComposer(dir, prompt, successMessage) {
+          try {
+            if (Composer?.Active?.() && Composer?.SetText) {
+              Composer.SetText(prompt)
+              Composer.Focus?.()
+              store.branchAction = { busy: false, error: null, message: successMessage }
+              changed.Fire()
+              return
+            }
+          } catch {}
+          try {
+            if (Layout?.NewDraft) {
+              Layout.NewDraft(dir, prompt)
+              store.branchAction = { busy: false, error: null, message: "New draft opened — press Enter to run." }
+              changed.Fire()
+              return
+            }
+          } catch {}
+          store.branchAction = {
+            busy: false,
+            error: "Open a session to place this prompt in the composer.",
+            message: null,
+          }
+          changed.Fire()
+        }
+
+        function mergeToMaster() {
+          if (store.branchAction?.busy) return
+          const state = store.branchesState
+          if (state.status !== "ready") return
+          const dir = state.repoRoot || store.activeDir
+          const name = String(state.currentBranch || "").trim()
+          if (!dir || state.detached || !name) {
+            store.branchAction = { busy: false, error: "Cannot merge from a detached HEAD.", message: null }
+            changed.Fire()
+            return
+          }
+          if (name === MAIN_BRANCH) {
+            store.branchAction = { busy: false, error: `Already on ${MAIN_BRANCH}.`, message: null }
+            changed.Fire()
+            return
+          }
+          const prompt = [
+            `In ${dir}, merge branch \`${name}\` into \`${MAIN_BRANCH}\`.`,
+            "",
+            "1. Check the working tree first; if there are uncommitted changes, report them instead of discarding them.",
+            `2. Switch to \`${MAIN_BRANCH}\` (\`git switch ${MAIN_BRANCH}\`), then merge \`${name}\` into \`${MAIN_BRANCH}\` (\`git merge ${name}\`).`,
+            "3. Resolve any merge conflicts carefully, then report the result clearly. Do not push unless asked.",
+          ].join("\n")
+          placePromptInComposer(
+            dir,
+            prompt,
+            `Merge prompt for ${name} → ${MAIN_BRANCH} placed in composer — press Enter to run.`,
+          )
+        }
+
+        return { loadBranchesData, refreshBranches, fetchBranchesRemote, runBranchAction, checkoutBranch, createBranch, deleteBranch, mergeToMaster }
       }
 
       module.exports = {
@@ -4272,6 +4331,7 @@
           checkoutBranch: services.checkoutBranch,
           createBranch: services.createBranch,
           deleteBranch: services.deleteBranch,
+          mergeToMaster: services.mergeToMaster,
           stageEntry: services.stageEntry,
           unstageEntry: services.unstageEntry,
           stageAll: services.stageAll,
@@ -5758,6 +5818,7 @@
         RELEASES_LIMIT,
         GIT_LOG_LIMIT,
         BRANCHES_LIMIT,
+        MAIN_BRANCH,
         STASH_LIMIT,
         MAX_DIFF_LINES,
         MAX_ISSUE_LABELS,
@@ -6049,7 +6110,31 @@
           return entries
         }
 
-        return { renderBranchesSection, renderCreateBranchBar, renderBranchRows }
+        const activeBranch = () => {
+          const state = store.branchesState
+          if (state.status !== "ready" || state.detached) return ""
+          const name = String(state.currentBranch || "").trim()
+          return !name || name === MAIN_BRANCH ? "" : name
+        }
+
+        function renderBranchHeaderActions(view) {
+          const branch = activeBranch()
+          if (!branch) return []
+          const busy = Boolean(store.branchAction?.busy)
+          return [
+            ui.button({
+              key: "branch-merge-master",
+              text: "Merge to master",
+              size: "small",
+              variant: "ghost",
+              disabled: busy,
+              help: `Place a merge prompt for "${branch}" → "${MAIN_BRANCH}" in the composer`,
+              onPress: view.Handler(services.mergeToMaster),
+            }),
+          ]
+        }
+
+        return { renderBranchesSection, renderCreateBranchBar, renderBranchRows, renderBranchHeaderActions }
       }
 
       module.exports = {
@@ -6636,7 +6721,7 @@
 
       function createPanelRenderer(ctx, renderers) {
         const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
-        const { renderRows, renderIssueRows, renderCommitRows, renderCommitsHeader, renderGitMeta, renderBranchPicker, renderDiffPreview, renderStatusEntryRow, renderCommitBox, renderStatusRows, renderStatusMeta, renderActionRows, renderReleaseNotesPreview, renderReleaseRows, renderBranchesSection, renderStashDiffPreview, renderStashBar, renderStashRows, renderCodeNavBar, renderCodeRows, renderCodeFile } = renderers
+        const { renderRows, renderIssueRows, renderCommitRows, renderCommitsHeader, renderGitMeta, renderBranchPicker, renderDiffPreview, renderStatusEntryRow, renderCommitBox, renderStatusRows, renderStatusMeta, renderActionRows, renderReleaseNotesPreview, renderReleaseRows, renderBranchesSection, renderBranchHeaderActions, renderStashDiffPreview, renderStashBar, renderStashRows, renderCodeNavBar, renderCodeRows, renderCodeFile } = renderers
 
         function activateSection(id) {
           const page = PAGES.find((candidate) => candidate.sections.some((section) => section.id === id))
@@ -7312,6 +7397,7 @@
             ui.row({ gap: 6, align: "center", wrap: true }, [
               ui.text(headerTitle, { size: 20, weight: "semibold", noWrap: true }),
               renderBranchPicker(view),
+              ...renderBranchHeaderActions(view),
               ui.spacer({ grow: 1 }),
               ui.openInButton({
                 key: "open-in-editor",

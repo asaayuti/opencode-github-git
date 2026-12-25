@@ -5,6 +5,7 @@ const {
   RELEASES_LIMIT,
   GIT_LOG_LIMIT,
   BRANCHES_LIMIT,
+  MAIN_BRANCH,
   STASH_LIMIT,
   CODE_MAX_LINES,
   CODE_MAX_LINE_LENGTH,
@@ -426,7 +427,63 @@ function createBranchServices(ctx, services) {
     })
   }
 
-  return { loadBranchesData, refreshBranches, fetchBranchesRemote, runBranchAction, checkoutBranch, createBranch, deleteBranch }
+  function placePromptInComposer(dir, prompt, successMessage) {
+    try {
+      if (Composer?.Active?.() && Composer?.SetText) {
+        Composer.SetText(prompt)
+        Composer.Focus?.()
+        store.branchAction = { busy: false, error: null, message: successMessage }
+        changed.Fire()
+        return
+      }
+    } catch {}
+    try {
+      if (Layout?.NewDraft) {
+        Layout.NewDraft(dir, prompt)
+        store.branchAction = { busy: false, error: null, message: "New draft opened — press Enter to run." }
+        changed.Fire()
+        return
+      }
+    } catch {}
+    store.branchAction = {
+      busy: false,
+      error: "Open a session to place this prompt in the composer.",
+      message: null,
+    }
+    changed.Fire()
+  }
+
+  function mergeToMaster() {
+    if (store.branchAction?.busy) return
+    const state = store.branchesState
+    if (state.status !== "ready") return
+    const dir = state.repoRoot || store.activeDir
+    const name = String(state.currentBranch || "").trim()
+    if (!dir || state.detached || !name) {
+      store.branchAction = { busy: false, error: "Cannot merge from a detached HEAD.", message: null }
+      changed.Fire()
+      return
+    }
+    if (name === MAIN_BRANCH) {
+      store.branchAction = { busy: false, error: `Already on ${MAIN_BRANCH}.`, message: null }
+      changed.Fire()
+      return
+    }
+    const prompt = [
+      `In ${dir}, merge branch \`${name}\` into \`${MAIN_BRANCH}\`.`,
+      "",
+      "1. Check the working tree first; if there are uncommitted changes, report them instead of discarding them.",
+      `2. Switch to \`${MAIN_BRANCH}\` (\`git switch ${MAIN_BRANCH}\`), then merge \`${name}\` into \`${MAIN_BRANCH}\` (\`git merge ${name}\`).`,
+      "3. Resolve any merge conflicts carefully, then report the result clearly. Do not push unless asked.",
+    ].join("\n")
+    placePromptInComposer(
+      dir,
+      prompt,
+      `Merge prompt for ${name} → ${MAIN_BRANCH} placed in composer — press Enter to run.`,
+    )
+  }
+
+  return { loadBranchesData, refreshBranches, fetchBranchesRemote, runBranchAction, checkoutBranch, createBranch, deleteBranch, mergeToMaster }
 }
 
 module.exports = {
