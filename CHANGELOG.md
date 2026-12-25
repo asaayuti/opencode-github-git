@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-25
+
+### Added
+- Branch management is now part of the **Log** page in a collapsible **Branches** section, with a **Commits** header, branch filter sub-tabs, search, and the existing create/switch/checkout/delete actions.
+- Global **branch switcher** in the panel header on every tab: selecting a branch switches the active checkout (or creates a local tracking branch for remote branches) and refreshes **Status**, **Log**, **Code** (including the open file), and **Branches**. Branch switch errors are shown below the header.
+
+### Changed
+- Replaced the separate editor selector and **Open in Editor** button with the native **Open in** split button (last-used app, installed apps, and **Copy path**), and bumped the plugin contract to 1.22.
+
+### Removed
+- The standalone **Branches** tab from the Git page (now integrated into **Log**).
+
 ## [1.9.2] - 2026-12-24
 
 ### Fixed
