@@ -48,7 +48,7 @@ const {
 } = require("../parsers")
 
 function createCoreServices(ctx, services) {
-  const { Process, Workspace, Composer, Sessions, Server, Layout, Dialog, branchInput, stashInput, store, changed, resolveDirectory, runtime } = ctx
+  const { Process, Workspace, store, changed, resolveDirectory, runtime } = ctx
   const refresh = (...args) => services.refresh(...args)
   const refreshIssues = (...args) => services.refreshIssues(...args)
   const refreshStatus = (...args) => services.refreshStatus(...args)
@@ -397,95 +397,6 @@ function createCoreServices(ctx, services) {
     })
   }
 
-  function sendPromptToSession(prompt, kind, successLabel) {
-    if (store.gitAction?.busy) return
-    const dir = store.statusState.repoRoot || store.activeDir
-    if (!dir) return
-    const actionDir = store.activeDir
-    let session = null
-    try {
-      session = Sessions?.Routed?.()
-    } catch {}
-    if (session?.id && Server?.RequestAsync) {
-      const busyMessages = {
-        commit: "Sending commit prompt…",
-        push: "Sending push prompt…",
-        release: "Sending release prompt…",
-        init: "Sending git init prompt…",
-      }
-      store.gitAction = {
-        busy: true,
-        kind,
-        error: null,
-        message: busyMessages[kind] || "Sending prompt…",
-      }
-      changed.Fire()
-      task.spawn(async () => {
-        try {
-          const encodedId = Server.EncodeUri ? Server.EncodeUri(session.id) : encodeURIComponent(session.id)
-          const res = await Server.RequestAsync("POST", `/api/session/${encodedId}/prompt`, { text: prompt })
-          if (store.activeDir !== actionDir) return
-          if (!res?.ok) {
-            const detail = String(res?.error || res?.text || `Failed to send prompt (HTTP ${res?.status || 0}).`).trim().slice(0, 500)
-            store.gitAction = { busy: false, kind: null, error: detail, message: null }
-            changed.Fire()
-            return
-          }
-          store.gitAction = {
-            busy: false,
-            kind: null,
-            error: null,
-            message: successLabel,
-          }
-        } catch (error) {
-          if (store.activeDir !== actionDir) return
-          store.gitAction = {
-            busy: false,
-            kind: null,
-            error: String(error.message || error).slice(0, 500),
-            message: null,
-          }
-        }
-        changed.Fire()
-      })
-      return
-    }
-    try {
-      if (Composer?.Active?.() && Composer?.SetText) {
-        Composer.SetText(prompt)
-        Composer.Focus?.()
-        store.gitAction = {
-          busy: false,
-          kind: null,
-          error: null,
-          message: "Prompt placed in composer — press Enter to run.",
-        }
-        changed.Fire()
-        return
-      }
-    } catch {}
-    try {
-      if (Layout?.NewDraft) {
-        Layout.NewDraft(dir, prompt)
-        store.gitAction = {
-          busy: false,
-          kind: null,
-          error: null,
-          message: "New draft opened — press Enter to run.",
-        }
-        changed.Fire()
-        return
-      }
-    } catch {}
-    store.gitAction = {
-      busy: false,
-      kind: null,
-      error: "Open a session to send this prompt.",
-      message: null,
-    }
-    changed.Fire()
-  }
-
   function refreshActiveSection(options) {
     if (!options?.silent && store.activeDir) {
       refreshRepoInfo(store.activeDir, { force: true })
@@ -505,7 +416,7 @@ function createCoreServices(ctx, services) {
     else refresh(options)
   }
 
-  return { runGit, invalidateDirectoryRequests, syncRepoInfo, resolveRemoteGithubUrl, loadProjectVersion, loadRepoInfo, refreshRepoInfo, sendPromptToSession, refreshActiveSection }
+  return { runGit, invalidateDirectoryRequests, syncRepoInfo, resolveRemoteGithubUrl, loadProjectVersion, loadRepoInfo, refreshRepoInfo, refreshActiveSection }
 }
 
 module.exports = {

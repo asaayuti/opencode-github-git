@@ -332,7 +332,7 @@ function createBranchRenderers(ctx) {
         size: "small",
         variant: "ghost",
         disabled: busy,
-        help: `Place a merge prompt for "${branch}" → "${MAIN_BRANCH}" in the composer`,
+        help: `Switch to "${MAIN_BRANCH}" and merge "${branch}" into it (with confirmation); not pushed`,
         onPress: view.Handler(services.mergeToMaster),
       }),
       ui.button({

@@ -49,7 +49,7 @@ const {
 } = require("../parsers")
 
 function createBranchServices(ctx, services) {
-  const { Process, Workspace, Composer, Sessions, Server, Layout, Dialog, branchInput, stashInput, store, changed, resolveDirectory, runtime } = ctx
+  const { Process, Workspace, Sessions, Server, Dialog, branchInput, stashInput, store, changed, resolveDirectory, runtime } = ctx
   const runGit = (...args) => services.runGit(...args)
   const syncRepoInfo = (...args) => services.syncRepoInfo(...args)
   const refreshStatus = (...args) => services.refreshStatus(...args)
@@ -617,32 +617,6 @@ function createBranchServices(ctx, services) {
     })
   }
 
-  function placePromptInComposer(dir, prompt, successMessage) {
-    try {
-      if (Composer?.Active?.() && Composer?.SetText) {
-        Composer.SetText(prompt)
-        Composer.Focus?.()
-        store.branchAction = { busy: false, error: null, message: successMessage }
-        changed.Fire()
-        return
-      }
-    } catch {}
-    try {
-      if (Layout?.NewDraft) {
-        Layout.NewDraft(dir, prompt)
-        store.branchAction = { busy: false, error: null, message: "New draft opened — press Enter to run." }
-        changed.Fire()
-        return
-      }
-    } catch {}
-    store.branchAction = {
-      busy: false,
-      error: "Open a session to place this prompt in the composer.",
-      message: null,
-    }
-    changed.Fire()
-  }
-
   function mergeToMaster() {
     if (store.branchAction?.busy) return
     const state = store.branchesState
@@ -659,18 +633,88 @@ function createBranchServices(ctx, services) {
       changed.Fire()
       return
     }
-    const prompt = [
-      `In ${dir}, merge branch \`${name}\` into \`${MAIN_BRANCH}\`.`,
-      "",
-      "1. Check the working tree first; if there are uncommitted changes, report them instead of discarding them.",
-      `2. Switch to \`${MAIN_BRANCH}\` (\`git switch ${MAIN_BRANCH}\`), then merge \`${name}\` into \`${MAIN_BRANCH}\` (\`git merge ${name}\`).`,
-      "3. Resolve any merge conflicts carefully, then report the result clearly. Do not push unless asked.",
-    ].join("\n")
-    placePromptInComposer(
-      dir,
-      prompt,
-      `Merge prompt for ${name} → ${MAIN_BRANCH} placed in composer — press Enter to run.`,
-    )
+    if (!Dialog?.ConfirmAsync) {
+      store.branchAction = {
+        busy: false,
+        error: "Confirmation dialog is unavailable — merge aborted for safety.",
+        message: null,
+      }
+      changed.Fire()
+      return
+    }
+    const actionDir = store.activeDir
+    task.spawn(async () => {
+      let confirmed = false
+      try {
+        confirmed = Boolean(await Dialog.ConfirmAsync({
+          title: `Merge ${name} into ${MAIN_BRANCH}?`,
+          body: `Checks out "${MAIN_BRANCH}" and runs \`git merge --no-edit "${name}"\`. The working tree must be clean. Conflicts are left for you to resolve; nothing is pushed.`,
+          confirmLabel: `Merge into ${MAIN_BRANCH}`,
+          cancelLabel: "Cancel",
+        }))
+      } catch {
+        confirmed = false
+      }
+      if (!confirmed || store.activeDir !== actionDir || store.branchAction?.busy) return
+      store.branchAction = { busy: true, error: null, message: null }
+      changed.Fire()
+      try {
+        const cleanRes = await runGit(dir, ["status", "--porcelain"], 15)
+        if (store.activeDir !== actionDir) return
+        if (!cleanRes.ok) {
+          store.branchAction = {
+            busy: false,
+            error: String(cleanRes.stderr || cleanRes.stdout || cleanRes.error || "Could not read working tree status.").trim().slice(0, 500),
+            message: null,
+          }
+          changed.Fire()
+          return
+        }
+        if (String(cleanRes.stdout || "").trim() !== "") {
+          store.branchAction = {
+            busy: false,
+            error: "Commit or stash local changes before merging.",
+            message: null,
+          }
+          changed.Fire()
+          return
+        }
+        const switchRes = await runGit(dir, ["switch", MAIN_BRANCH], 30)
+        if (store.activeDir !== actionDir) return
+        if (!switchRes.ok) {
+          store.branchAction = {
+            busy: false,
+            error: String(switchRes.stderr || switchRes.stdout || switchRes.error || `Could not switch to ${MAIN_BRANCH}.`).trim().slice(0, 500),
+            message: null,
+          }
+          changed.Fire()
+          return
+        }
+        const mergeRes = await runGit(dir, ["merge", "--no-edit", name], 60)
+        if (store.activeDir !== actionDir) return
+        if (!mergeRes.ok) {
+          const detail = String(mergeRes.stdout || mergeRes.stderr || mergeRes.error || "git merge failed.").trim().slice(0, 500)
+          store.branchAction = {
+            busy: false,
+            error: `Switched to ${MAIN_BRANCH}, but merging ${name} failed: ${detail}`,
+            message: null,
+          }
+          refreshAfterSwitchChange(actionDir)
+          changed.Fire()
+          return
+        }
+        store.branchAction = { busy: false, error: null, message: `Merged ${name} into ${MAIN_BRANCH}.` }
+        refreshAfterSwitchChange(actionDir)
+      } catch (error) {
+        if (store.activeDir !== actionDir) return
+        store.branchAction = {
+          busy: false,
+          error: String(error.message || error).slice(0, 500),
+          message: null,
+        }
+      }
+      changed.Fire()
+    })
   }
 
   return { loadBranchesData, refreshBranches, fetchBranchesRemote, runBranchAction, checkoutBranch, createBranch, promptCreateBranch, deleteBranch, deleteActiveBranch, mergeToMaster }

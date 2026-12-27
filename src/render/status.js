@@ -198,13 +198,21 @@ function createStatusRenderers(ctx) {
     const isSendingCommit = busy && store.gitAction?.kind === "commit"
     const isSendingPush = busy && store.gitAction?.kind === "push"
     const isSendingRelease = busy && store.gitAction?.kind === "release"
+    const isRollingBack = busy && store.gitAction?.kind === "rollback-changes"
     const stagedCount = statusState.groups?.staged?.length || 0
     const unstagedCount = statusState.groups?.unstaged?.length || 0
     const untrackedCount = statusState.groups?.untracked?.length || 0
     const conflictsCount = statusState.groups?.conflicts?.length || 0
     const totalChanges = stagedCount + unstagedCount + untrackedCount
+    const localChangesCount = totalChanges + conflictsCount
     const commitChangesCount = stagedCount + unstagedCount
     const canCommit = !busy && conflictsCount === 0 && commitChangesCount > 0
+    const canRollbackChanges = !busy && !statusState.initial && localChangesCount > 0
+    const rollbackChangesHelp = statusState.initial
+      ? "No commits yet — nothing to roll back to"
+      : localChangesCount === 0
+        ? "No local changes to roll back"
+        : `Discard all local changes (${localChangesCount} ${localChangesCount === 1 ? "entry" : "entries"}: staged, unstaged, untracked, and conflicts) and reset to HEAD`
     const aheadCount = statusState.aheadBehind?.ahead || 0
     const hasUpstream = Boolean(statusState.upstream)
     const pushRemoteName = resolvePushRemoteName(statusState, activeRepoInfo)
@@ -236,6 +244,7 @@ function createStatusRenderers(ctx) {
       Boolean(statusState.branch) &&
       Boolean(statusState.remoteName) &&
       hasValidReleaseVersion &&
+      totalChanges === 0 &&
       hasChangesSinceTag
     const releaseHelp = conflictsCount > 0
       ? "Resolve conflicts before releasing"
@@ -247,11 +256,13 @@ function createStatusRenderers(ctx) {
             ? "No Git remote configured"
             : !hasValidReleaseVersion
               ? "Could not determine a valid SemVer version"
-              : !hasChangesSinceTag
-                ? `No changes since ${activeRepoInfo.latestTag}`
-                : `Send release prompt for ${formatVersionLabel(currentReleaseVersion)} (SemVer, changelog, tag, release, update; no extra confirmation)`
+              : totalChanges > 0
+                ? "Commit or stash local changes before releasing"
+                : !hasChangesSinceTag
+                  ? `No changes since ${activeRepoInfo.latestTag}`
+                  : `Release the next version (current ${formatVersionLabel(currentReleaseVersion)}): update version/changelog, commit, tag, push, and publish GitHub Release`
     const pushLabel = isSendingPush
-      ? "Sending…"
+      ? "Pushing…"
       : aheadCount > 0
         ? `Push ${aheadCount}`
         : "Push"
@@ -266,23 +277,23 @@ function createStatusRenderers(ctx) {
             : commitChangesCount > 0
               ? hasUpstream
                 ? pushRemoteName === upstreamRemote
-                  ? `Send commit & push prompt to session (${statusState.upstream})`
-                  : `Send commit & push prompt to session (${pushRemoteName}/${statusState.branch})`
-                : `Send commit & push prompt to session (set upstream ${pushRemoteName}/${statusState.branch})`
+                  ? `Commit changes then push to ${statusState.upstream}`
+                  : `Commit changes then push to ${pushRemoteName}/${statusState.branch}`
+                : `Commit changes then push and set upstream ${pushRemoteName}/${statusState.branch}`
               : upToDate
                 ? "Already up to date with upstream"
                 : hasUpstream
                   ? pushRemoteName === upstreamRemote
-                    ? `Send push prompt to session (${statusState.upstream})`
-                    : `Send push prompt to session (${pushRemoteName})`
-                  : `Send push prompt to session (set upstream ${pushRemoteName}/${statusState.branch})`
+                    ? `Push to ${statusState.upstream}`
+                    : `Push to ${pushRemoteName}`
+                  : `Push and set upstream ${pushRemoteName}/${statusState.branch}`
     const commitHelp = conflictsCount > 0
       ? "Resolve conflicts before committing"
       : commitChangesCount === 0
         ? "No changes to commit"
         : stagedCount > 0
-          ? `Send commit prompt for ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"}`
-          : `Send commit prompt for ${commitChangesCount} ${commitChangesCount === 1 ? "change" : "changes"}`
+          ? `Commit ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"} (auto-generated message)`
+          : `Commit ${commitChangesCount} tracked ${commitChangesCount === 1 ? "change" : "changes"} (auto-generated message)`
     const lastCommitPushed = Boolean(statusState.lastCommitPushed)
     const hasParentCommit = statusState.hasParentCommit !== false
     const canUndoCommit = !busy &&
@@ -326,7 +337,7 @@ function createStatusRenderers(ctx) {
           ui.spacer({ grow: 1 }),
           ui.button({
             key: "commit-submit",
-            text: isSendingCommit ? "Sending…" : "Commit",
+            text: isSendingCommit ? "Committing…" : "Commit",
             icon: "check",
             size: "small",
             variant: "neutral",
@@ -346,6 +357,17 @@ function createStatusRenderers(ctx) {
             onPress: view.Handler(services.undoLastCommit),
           }),
           ui.button({
+            key: "git-rollback-changes",
+            text: isRollingBack ? "Rolling back…" : "Rollback",
+            icon: "arrow-undo-down",
+            size: "small",
+            variant: "ghost",
+            loading: isRollingBack,
+            disabled: !canRollbackChanges,
+            help: rollbackChangesHelp,
+            onPress: view.Handler(services.rollbackLocalChanges),
+          }),
+          ui.button({
             key: "git-push",
             text: pushLabel,
             icon: "arrow-up",
@@ -360,7 +382,7 @@ function createStatusRenderers(ctx) {
             ? [
                 ui.button({
                   key: "plugin-release",
-                  text: isSendingRelease ? "Sending…" : "Release",
+                  text: isSendingRelease ? "Releasing…" : "Release",
                   icon: "cloud-upload",
                   size: "small",
                   variant: "ghost",

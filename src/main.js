@@ -23,16 +23,12 @@ module.exports = plugin.defineWindow((ctx) => {
   const Composer = ctx.GetService("Composer")
   let Workspace = null
   let App = null
-  let Server = null
   let Dialog = null
   try {
     Workspace = ctx.GetService("Workspace")
   } catch {}
   try {
     App = ctx.GetService("App")
-  } catch {}
-  try {
-    Server = ctx.GetService("Server")
   } catch {}
   try {
     Dialog = ctx.GetService("Dialog")
@@ -106,7 +102,6 @@ module.exports = plugin.defineWindow((ctx) => {
     Workspace,
     Composer,
     Sessions,
-    Server,
     Layout,
     Dialog,
     branchInput,

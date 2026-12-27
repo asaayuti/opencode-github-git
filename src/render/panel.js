@@ -123,13 +123,13 @@ function createPanelRenderer(ctx, renderers) {
     return ui.col({ key: "git-init-prompt", gap: 4, px: 10, pb: 10 }, [
       ui.button({
         key: "git-init",
-        text: isSendingInit ? "Sending…" : "Git init",
+        text: isSendingInit ? "Initializing…" : "Git init",
         icon: "plus",
         size: "small",
         variant: "neutral",
         loading: isSendingInit,
         disabled: busy,
-        help: "Send a git init prompt to the active session",
+        help: "Initialize a Git repository in this workspace",
         onPress: view.Handler(services.initRepository),
       }),
       ...(store.gitAction?.error

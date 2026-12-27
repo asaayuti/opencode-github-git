@@ -6,7 +6,7 @@
 [![CI](https://github.com/asaayuti/opencode-github-git/actions/workflows/ci.yml/badge.svg)](https://github.com/asaayuti/opencode-github-git/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/asaayuti/opencode-github-git)](LICENSE)
 
-An **OpenCode Desktop** plugin for browsing local repository files, viewing local and remote Git logs, managing branches (switch, create, delete) and workspace status (inline diff previews, stage/unstage, discard, and AI-driven commit/push/release prompts), and browsing Issues, Pull Requests, GitHub Actions, and Releases in a single panel.
+An **OpenCode Desktop** plugin for browsing local repository files, viewing local and remote Git logs, managing branches (switch, create, delete) and workspace status (inline diff previews, stage/unstage, discard, and direct commit/push/release actions), and browsing Issues, Pull Requests, GitHub Actions, and Releases in a single panel.
 
 ```bash
 opencode plugin add github:asaayuti/opencode-github-git
@@ -28,7 +28,7 @@ The default active page when the panel first opens is **Git**, with **Status** a
 - **Branch switcher**
   - Global branch picker in the panel header is visible on every tab and switches the active branch (`git switch`, creating a local tracking branch for remote branches).
   - A **`New branch`** button next to the branch picker (visible whenever branches are loaded) opens a name prompt and creates a new branch from HEAD, switching to it.
-  - When the active branch is not `master`, a **`Merge to master`** button next to the branch picker places a merge prompt for the current branch into the composer (falling back to a new draft when no session is active), ready to run with Enter.
+  - When the active branch is not `master`, a **`Merge to master`** button next to the branch picker merges the active branch into `master` after confirmation (`git switch master`, then `git merge --no-edit <branch>`). It requires a clean working tree, leaves conflicts for manual resolution, and does not push.
   - A **`Delete branch`** button next to the branch picker deletes the active branch after confirmation by switching to `master` first (or detaching HEAD at `master` when `master` is checked out in another worktree) and running `git branch -d` (with a second confirmation before force deleting unmerged branches).
   - **Status**, **Log**, **Code** (including the currently open file), and the **Branches** section refresh to match the newly checked-out branch; switch errors appear below the header.
 - **Code**
@@ -46,9 +46,9 @@ The default active page when the panel first opens is **Git**, with **Status** a
 - **Status**
   - Reads repository status with `git --no-optional-locks status --porcelain=v2 -z --branch`.
   - Groups changes into **`Conflicts`**, **`Staged`**, **`Changes`**, and **`Untracked`**, with scope sub-tabs (`All`, `Staged`, `Changes`, `Untracked`, `Conflicts`, and `Stash`). In the **`All`** scope, click a group header to minimize or expand that section.
-  - Supports **Stage / Unstage** per file (plus always-visible **`Stage all`** / **`Discard all`**, and **`Unstage all`** when staged files exist), **Discard** per file (with destructive confirmation via `Dialog.ConfirmAsync`, leaving staged changes and conflicts untouched), and **`Commit`** / **`Undo last commit`** (`git reset --soft HEAD~1` with a confirmation dialog and a warning when the commit is already on a remote; disabled when the last commit is already pushed to a remote branch or is the first commit; changes return to Staged) / **`Push`** (showing ahead count when > 0; the target remote is shown in the tooltip and selected from `branch.<name>.pushRemote`, `remote.pushDefault`, upstream, detected fork remote, or `origin`; when staged or tracked changes exist, the prompt commits them first—excluding untracked files unless staged—then pushes) / **`Release`** (shown only in OpenCode plugin repos with `plugin.toml`) buttons that send a prompt directly to the active OpenCode session and run it automatically (falling back to the draft composer when no session is active). The **`Release`** prompt follows the app-versioning flow: determine a SemVer bump from changes since the latest tag, handle `CHANGELOG.md`, and use an annotated tag. Pressing the button is treated as explicit approval, so the agent proceeds without asking for further confirmation.
+  - Supports **Stage / Unstage** per file (plus always-visible **`Stage all`** / **`Discard all`**, and **`Unstage all`** when staged files exist), **Discard** per file (with destructive confirmation via `Dialog.ConfirmAsync`, leaving staged changes and conflicts untouched), **Undo last commit** (`git reset --soft HEAD~1` with a confirmation dialog and a warning when the commit is already on a remote; disabled when the last commit is already pushed to a remote branch or is the first commit; changes return to Staged), **`Rollback`** (destructive confirmation for `git reset --hard HEAD` + `git clean -fd`; permanently discards all staged, unstaged, untracked, and conflicted local changes while keeping ignored files; disabled when there are no commits or no local changes), **`Commit`** (generates a commit message from the changed files, stages tracked changes when nothing is staged—never untracked files—and runs `git commit` directly with no dialog), **`Push`** (shows ahead count; runs `git push` directly to the selected remote from `branch.<name>.pushRemote`, `remote.pushDefault`, upstream, detected fork remote, or `origin`; when staged or tracked changes exist, commits them first with an auto-generated commit message—excluding untracked files unless already staged—then pushes), and **`Release`** (shown only in OpenCode plugin repos with `plugin.toml`; requires a clean working tree; suggests a SemVer bump from conventional commits since the latest tag or uses an already-prepared manifest version, confirms the version in a dialog, updates `plugin.toml`/`package.json`/`CHANGELOG.md`, creates a `chore(release): vX.Y.Z` commit when needed, creates an annotated tag, pushes branch/tag, and publishes a GitHub Release via `gh` when a GitHub remote is configured). No prompt is sent to the active OpenCode session.
   - Click any file row to toggle an **inline diff preview** (up to 200 lines, 400 characters per line; supports renames, untracked files, conflicts, binary detection, and notices for untracked directories).
-  - When the workspace is not a Git repository yet, Git views show a **`Git init`** button that sends a `git init` prompt to the active session.
+  - When the workspace is not a Git repository yet, Git views show a **`Git init`** button that runs `git init` directly in the active workspace.
   - **`Stash`** sub-tab lists up to 50 stashes with inline diff previews (`git stash show -p --include-untracked`), **Save stash** (optional message + `+ Untracked` toggle), **Apply**, **Pop**, and **Drop** (with destructive confirmation).
 - **Issues**
   - Lists issues authored by `@me` via `gh search issues --author @me --archived=false` (up to 1,000 results).
@@ -85,7 +85,7 @@ The default active page when the panel first opens is **Git**, with **Status** a
 
 - **OpenCode Desktop** with GUI plugin support (`contract = "1.21"`).
 - **`git`** available on `PATH` (for **Code**, **Git Log**, and **Status**).
-- **GitHub CLI (`gh`)** available on `PATH` and authenticated (`gh auth login`) for **PR**, **Issues**, **Actions**, and **Releases**.
+- **GitHub CLI (`gh`)** available on `PATH` and authenticated (`gh auth login`) for **PR**, **Issues**, **Actions**, and **Releases**, and for publishing a GitHub Release from the **Release** button.
 - **Node.js** (only required when rebuilding `init.js` from `src/`; zero external npm dependencies).
 
 ## File Structure
@@ -101,9 +101,10 @@ opencode-github-git/
     ├── constants.js     # Constants, section order, status metadata, GitHub URL regexes, and watcher config
     ├── utils.js         # Pure helpers (label colors, GitHub repo URL parser, date & sync formatters)
     ├── parsers.js       # Watcher path classifier and parsers for git log, git status, and diff preview
+    ├── release.js       # Pure SemVer bump, changelog section, and manifest update helpers
     ├── watchers.js      # Git/workspace watchers, 300 ms debounce, hidden queue, and cleanup
     ├── services.js      # Orchestrator that wires the service modules below
-    ├── services/        # core, status, git-actions, git-log, github-search, github-actions, releases, branches, stash, code
+    ├── services/        # core, status, git-actions, git-release, git-log, github-search, github-actions, releases, branches, stash, code
     ├── render.js        # Orchestrator that wires the render modules below
     ├── render/          # panel, status, git, prs-issues, actions, releases, branches, stash, code, about
     └── main.js          # plugin.defineWindow entrypoint (store, services, watcher, panel, command)
@@ -185,18 +186,20 @@ The pre-built `init.js` is committed to the repository, so you do not need to re
 
 ## Permissions & Privacy
 
-This plugin declares `capabilities = ["process", "server-write"]` in `plugin.toml`:
+This plugin declares `capabilities = ["process", "workspace-write"]` in `plugin.toml`:
 
 - **`process`**: Runs local `git` and GitHub CLI (`gh`) commands (no shell evaluation, no custom binary downloads).
-- **`server-write`**: Used only when you click **`Commit`**, **`Push`**, or **`Release`** in **Status**, to send a prompt via `POST /api/session/{sessionID}/prompt` to your active OpenCode session.
+- **`workspace-write`**: Used only when you click **`Release`** in **Status**, to update the version in `plugin.toml`/`package.json` and update or create `CHANGELOG.md` via `Workspace.WriteFileAsync`.
+- **No server-write**: The plugin no longer sends prompts to an OpenCode session; Commit, Push, Git init, Release, and Merge to master run directly.
 - **No third-party servers**: There is no telemetry, no analytics, and no external HTTP calls — GitHub data comes solely through your authenticated `gh` CLI.
 - **Validated external links**: Links opened via `System.OpenExternal` are checked against `https://github.com/...` URL patterns before opening.
 
 ## Limitations
 
-- **Discard** in **Status** applies only to unstaged and untracked entries (staged changes must be unstaged first, and conflicts are never discarded automatically).
+- **Discard** in **Status** applies only to unstaged and untracked entries (staged changes must be unstaged first, and conflicts are never discarded automatically). Use **Rollback** in **Status** to discard all local changes (staged, unstaged, untracked, and conflicts) back to `HEAD` with destructive confirmation; ignored files are kept.
 - **Actions** is *read-only* (no rerun, cancel, or inline log view) and is limited to the 50 most recent workflow runs.
 - **Releases** is *read-only* and is limited to the 50 most recent releases.
+- **Release** requires a clean working tree, an existing remote, and (for GitHub Release publishing) a GitHub remote plus authenticated `gh`; it uses conventional commit messages since the latest tag to choose the SemVer bump and stops if the target tag already exists.
 - If the active workspace is a subdirectory inside a repository or a *worktree* whose `.git` directory sits outside the workspace root, `.git` watchers may be safely skipped and the manual **`Refresh`** button continues to work.
 - **PR** and **Issues** are capped at the 1,000 most recent results from GitHub CLI search, and **Git Log** is capped at the 200 most recent commits.
 

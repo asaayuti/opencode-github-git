@@ -1027,7 +1027,7 @@
       } = __require("src/parsers.js")
 
       function createCoreServices(ctx, services) {
-        const { Process, Workspace, Composer, Sessions, Server, Layout, Dialog, branchInput, stashInput, store, changed, resolveDirectory, runtime } = ctx
+        const { Process, Workspace, store, changed, resolveDirectory, runtime } = ctx
         const refresh = (...args) => services.refresh(...args)
         const refreshIssues = (...args) => services.refreshIssues(...args)
         const refreshStatus = (...args) => services.refreshStatus(...args)
@@ -1376,95 +1376,6 @@
           })
         }
 
-        function sendPromptToSession(prompt, kind, successLabel) {
-          if (store.gitAction?.busy) return
-          const dir = store.statusState.repoRoot || store.activeDir
-          if (!dir) return
-          const actionDir = store.activeDir
-          let session = null
-          try {
-            session = Sessions?.Routed?.()
-          } catch {}
-          if (session?.id && Server?.RequestAsync) {
-            const busyMessages = {
-              commit: "Sending commit prompt…",
-              push: "Sending push prompt…",
-              release: "Sending release prompt…",
-              init: "Sending git init prompt…",
-            }
-            store.gitAction = {
-              busy: true,
-              kind,
-              error: null,
-              message: busyMessages[kind] || "Sending prompt…",
-            }
-            changed.Fire()
-            task.spawn(async () => {
-              try {
-                const encodedId = Server.EncodeUri ? Server.EncodeUri(session.id) : encodeURIComponent(session.id)
-                const res = await Server.RequestAsync("POST", `/api/session/${encodedId}/prompt`, { text: prompt })
-                if (store.activeDir !== actionDir) return
-                if (!res?.ok) {
-                  const detail = String(res?.error || res?.text || `Failed to send prompt (HTTP ${res?.status || 0}).`).trim().slice(0, 500)
-                  store.gitAction = { busy: false, kind: null, error: detail, message: null }
-                  changed.Fire()
-                  return
-                }
-                store.gitAction = {
-                  busy: false,
-                  kind: null,
-                  error: null,
-                  message: successLabel,
-                }
-              } catch (error) {
-                if (store.activeDir !== actionDir) return
-                store.gitAction = {
-                  busy: false,
-                  kind: null,
-                  error: String(error.message || error).slice(0, 500),
-                  message: null,
-                }
-              }
-              changed.Fire()
-            })
-            return
-          }
-          try {
-            if (Composer?.Active?.() && Composer?.SetText) {
-              Composer.SetText(prompt)
-              Composer.Focus?.()
-              store.gitAction = {
-                busy: false,
-                kind: null,
-                error: null,
-                message: "Prompt placed in composer — press Enter to run.",
-              }
-              changed.Fire()
-              return
-            }
-          } catch {}
-          try {
-            if (Layout?.NewDraft) {
-              Layout.NewDraft(dir, prompt)
-              store.gitAction = {
-                busy: false,
-                kind: null,
-                error: null,
-                message: "New draft opened — press Enter to run.",
-              }
-              changed.Fire()
-              return
-            }
-          } catch {}
-          store.gitAction = {
-            busy: false,
-            kind: null,
-            error: "Open a session to send this prompt.",
-            message: null,
-          }
-          changed.Fire()
-        }
-
         function refreshActiveSection(options) {
           if (!options?.silent && store.activeDir) {
             refreshRepoInfo(store.activeDir, { force: true })
@@ -1484,7 +1395,7 @@
           else refresh(options)
         }
 
-        return { runGit, invalidateDirectoryRequests, syncRepoInfo, resolveRemoteGithubUrl, loadProjectVersion, loadRepoInfo, refreshRepoInfo, sendPromptToSession, refreshActiveSection }
+        return { runGit, invalidateDirectoryRequests, syncRepoInfo, resolveRemoteGithubUrl, loadProjectVersion, loadRepoInfo, refreshRepoInfo, refreshActiveSection }
       }
 
       module.exports = {
@@ -1958,6 +1869,95 @@
         createStatusServices,
       }
     },
+    "src/commit-message.js": (module, exports, require, __require) => {
+      const MAX_SUBJECT_LENGTH = 72
+
+      function baseName(rawPath) {
+        const normalized = String(rawPath || "").replace(/\/+$/, "").replace(/\\/g, "/")
+        const idx = normalized.lastIndexOf("/")
+        return idx >= 0 ? normalized.slice(idx + 1) : normalized
+      }
+
+      function trimSubject(text) {
+        const value = String(text || "").replace(/\s+/g, " ").trim()
+        if (value.length <= MAX_SUBJECT_LENGTH) return value
+        return `${value.slice(0, MAX_SUBJECT_LENGTH - 1).trimEnd()}…`
+      }
+
+      function isDocsPath(filePath) {
+        const lower = String(filePath || "").toLowerCase()
+        return (
+          /(^|\/)(docs?|documentation)(\/|$)/.test(lower) ||
+          /(^|\/)(readme|changelog|contributing|license)(\.[a-z0-9]+)?$/.test(lower) ||
+          lower.endsWith(".md") ||
+          lower.endsWith(".mdx")
+        )
+      }
+
+      function isTestPath(filePath) {
+        const lower = String(filePath || "").toLowerCase()
+        return (
+          /(^|\/)(__tests__|tests?|spec|specs)(\/|$)/.test(lower) ||
+          /\.(test|spec)\.[a-z0-9]+$/.test(lower)
+        )
+      }
+
+      function isCiPath(filePath) {
+        const lower = String(filePath || "").toLowerCase()
+        return (
+          /^\.github\/workflows\//.test(lower) ||
+          /(^|\/)(\.gitlab-ci\.ya?ml|jenkinsfile|azure-pipelines\.ya?ml)$/.test(lower)
+        )
+      }
+
+      function isCodePath(filePath) {
+        const lower = String(filePath || "").toLowerCase()
+        return /\.(js|jsx|ts|tsx|mjs|cjs|rs|go|py|rb|java|kt|kts|swift|c|cc|cpp|h|hpp|cs|php|sh|css|scss|less|html|vue|svelte)$/.test(lower)
+      }
+
+      function actionForEntry(entry) {
+        const code = String(entry?.code || "").trim()
+        if (code === "??" || code === "A" || code === "a") return "add"
+        if (code === "D" || code === "d") return "delete"
+        if (code === "R" || code === "r" || code === "C" || code === "c") return "rename"
+        return "update"
+      }
+
+      function summarizeEntries(entries) {
+        const actions = new Set(entries.map(actionForEntry))
+        if (entries.length === 1) {
+          const entry = entries[0]
+          return `${actionForEntry(entry)} ${baseName(entry.path) || entry.path}`
+        }
+        if (entries.length === 2) {
+          const names = entries.map((entry) => baseName(entry.path) || entry.path).join(" and ")
+          if (actions.size === 1) return `${[...actions][0]} ${names}`
+          return `update ${names}`
+        }
+        if (actions.size === 1) return `${[...actions][0]} ${entries.length} files`
+        return `update ${entries.length} files`
+      }
+
+      function suggestCommitMessage(statusState) {
+        const groups = statusState?.groups || {}
+        const staged = Array.isArray(groups.staged) ? groups.staged : []
+        const unstaged = Array.isArray(groups.unstaged) ? groups.unstaged : []
+        const entries = staged.length > 0 ? staged : unstaged
+        if (entries.length === 0) return ""
+        const paths = entries.map((entry) => String(entry.path || "")).filter(Boolean)
+        const allAdded = entries.every((entry) => actionForEntry(entry) === "add")
+        let type = "chore"
+        if (paths.length > 0 && paths.every(isDocsPath)) type = "docs"
+        else if (paths.length > 0 && paths.every(isTestPath)) type = "test"
+        else if (paths.length > 0 && paths.every(isCiPath)) type = "ci"
+        else if (allAdded && paths.some(isCodePath)) type = "feat"
+        return trimSubject(`${type}: ${summarizeEntries(entries)}`)
+      }
+
+      module.exports = {
+        suggestCommitMessage,
+      }
+    },
     "src/services/git-actions.js": (module, exports, require, __require) => {
       const {
         PAGE_SIZE,
@@ -1976,12 +1976,9 @@
         GIT_STASH_FORMAT,
         STASH_REF_RE,
         GIT_ENV,
-        PROJECT_MANIFEST_FILES,
       } = __require("src/constants.js")
       const {
         parseGithubRepoUrl,
-        formatGithubRepoSlug,
-        isSemverVersion,
         createEmptyGitState,
         createEmptyStatusState,
         createEmptyActionsState,
@@ -2003,24 +2000,24 @@
         parseGitLog,
         parseGitStatus,
         parseDiffPreview,
-        parseProjectVersion,
-        parsePluginTomlMeta,
         parseGitBranches,
         parseGitStashList,
       } = __require("src/parsers.js")
+      const { suggestCommitMessage } = __require("src/commit-message.js")
 
       function createGitActionServices(ctx, services) {
-        const { Process, Workspace, Composer, Sessions, Server, Layout, Dialog, branchInput, stashInput, store, changed, resolveDirectory, runtime } = ctx
+        const { Workspace, Dialog, store, changed, resolveDirectory, runtime } = ctx
         const runGit = (...args) => services.runGit(...args)
-        const sendPromptToSession = (...args) => services.sendPromptToSession(...args)
         const refreshStatus = (...args) => services.refreshStatus(...args)
         const refreshGit = (...args) => services.refreshGit(...args)
+        const refreshBranches = (...args) => services.refreshBranches(...args)
+        const refreshRepoInfo = (...args) => services.refreshRepoInfo(...args)
 
         function runGitAction(args, options) {
           const dir = store.statusState.repoRoot || store.activeDir
           if (!dir || store.gitAction?.busy) return
           const actionDir = store.activeDir
-          store.gitAction = { busy: true, error: null, message: null }
+          store.gitAction = { busy: true, kind: options?.kind || null, error: null, message: null }
           changed.Fire()
           task.spawn(async () => {
             try {
@@ -2028,7 +2025,7 @@
               if (store.activeDir !== actionDir) return
               if (!res.ok) {
                 const detail = String(res.stderr || res.stdout || res.error || "Git command failed.").trim().slice(0, 500)
-                store.gitAction = { busy: false, error: detail, message: null }
+                store.gitAction = { busy: false, kind: null, error: detail, message: null }
                 changed.Fire()
                 return
               }
@@ -2036,20 +2033,28 @@
               if (options?.onSuccess) {
                 message = options.onSuccess(res) || null
               }
-              store.gitAction = { busy: false, error: null, message }
+              store.gitAction = { busy: false, kind: null, error: null, message }
               refreshStatus(actionDir, { silent: true })
               if (options?.refreshGitLog && store.gitState.status !== "idle") {
                 refreshGit(actionDir, { silent: true })
               }
+              if (options?.refreshBranches && store.branchesState.status !== "idle") {
+                refreshBranches(actionDir, { silent: true })
+              }
+              if (options?.refreshRepoInfo) {
+                refreshRepoInfo(actionDir, { force: true })
+              }
+              changed.Fire()
             } catch (error) {
               if (store.activeDir !== actionDir) return
               store.gitAction = {
                 busy: false,
+                kind: null,
                 error: String(error.message || error).slice(0, 500),
                 message: null,
               }
+              changed.Fire()
             }
-            changed.Fire()
           })
         }
 
@@ -2080,6 +2085,37 @@
           }
         }
 
+        async function commitTrackedChanges(dir, statusState, message) {
+          const stagedEntries = statusState.groups?.staged || []
+          const unstagedEntries = statusState.groups?.unstaged || []
+          if (stagedEntries.length === 0) {
+            if (unstagedEntries.length === 0) {
+              return { ok: false, error: "No changes to commit." }
+            }
+            const paths = []
+            for (const entry of unstagedEntries) {
+              if (entry.origPath) paths.push(entry.origPath)
+              if (entry.path) paths.push(entry.path)
+            }
+            const uniquePaths = [...new Set(paths.filter(Boolean))]
+            const addRes = await runGit(dir, ["add", "-u", "--", ...uniquePaths], 30)
+            if (!addRes.ok) {
+              return {
+                ok: false,
+                error: String(addRes.stderr || addRes.stdout || addRes.error || "git add failed.").trim().slice(0, 500),
+              }
+            }
+          }
+          const commitRes = await runGit(dir, ["commit", "-m", message], 60)
+          if (!commitRes.ok) {
+            return {
+              ok: false,
+              error: String(commitRes.stderr || commitRes.stdout || commitRes.error || "git commit failed.").trim().slice(0, 500),
+            }
+          }
+          return { ok: true }
+        }
+
         function commitChanges() {
           if (store.gitAction?.busy) return
           const statusState = store.statusState
@@ -2100,25 +2136,39 @@
             changed.Fire()
             return
           }
-          const useStaged = stagedEntries.length > 0
-          const fileLines = (useStaged
-            ? stagedEntries.map((entry) => `- ${entry.code} ${entry.origPath ? `${entry.origPath} -> ${entry.path}` : entry.path}`)
-            : unstagedEntries.map((entry) => `- ${entry.code} ${entry.path}`)
-          ).slice(0, 50)
-          const prompt = useStaged
-            ? [
-                `In ${dir}, review the currently staged Git changes (git diff --cached), write a concise commit message, and run git commit. Do NOT push.`,
-                "",
-                "Staged files:",
-                ...fileLines,
-              ].join("\n")
-            : [
-                `In ${dir}, review the current tracked Git changes (git diff), stage only the listed changed files (do not stage untracked files), write a concise commit message, and run git commit. Do NOT push.`,
-                "",
-                "Changed files:",
-                ...fileLines,
-              ].join("\n")
-          sendPromptToSession(prompt, "commit", "Commit prompt sent to session.")
+          const autoMessage = suggestCommitMessage(statusState)
+          if (!autoMessage) {
+            store.gitAction = { busy: false, kind: null, error: "Could not generate a commit message.", message: null }
+            changed.Fire()
+            return
+          }
+          const actionDir = store.activeDir
+          store.gitAction = { busy: true, kind: "commit", error: null, message: "Committing…" }
+          changed.Fire()
+          task.spawn(async () => {
+            try {
+              const res = await commitTrackedChanges(dir, statusState, autoMessage)
+              if (store.activeDir !== actionDir) return
+              if (!res.ok) {
+                store.gitAction = { busy: false, kind: null, error: res.error, message: null }
+                changed.Fire()
+                return
+              }
+              store.gitAction = { busy: false, kind: null, error: null, message: `Committed: ${autoMessage}` }
+              refreshStatus(actionDir, { silent: true })
+              if (store.branchesState.status !== "idle") refreshBranches(actionDir, { silent: true })
+              if (store.gitState.status !== "idle") refreshGit(actionDir, { silent: true })
+            } catch (error) {
+              if (store.activeDir !== actionDir) return
+              store.gitAction = {
+                busy: false,
+                kind: null,
+                error: String(error.message || error).slice(0, 500),
+                message: null,
+              }
+            }
+            changed.Fire()
+          })
         }
 
         function pushChanges() {
@@ -2143,39 +2193,80 @@
             changed.Fire()
             return
           }
-          const settingUpstream = !statusState.upstream
-          const upstreamRemote = statusState.upstream ? statusState.upstream.slice(0, statusState.upstream.indexOf("/")) : ""
-          const branch = statusState.branch
-          const aheadCount = statusState.aheadBehind?.ahead || 0
-          const pushInstruction = settingUpstream
-            ? `push branch \`${branch}\` to remote \`${pushRemoteName}\` and set upstream (\`git push -u ${pushRemoteName} ${branch}\`)`
-            : pushRemoteName !== upstreamRemote
-              ? `push branch \`${branch}\`${aheadCount > 0 ? ` (${aheadCount} ${aheadCount === 1 ? "commit" : "commits"} ahead)` : ""} to remote \`${pushRemoteName}\` (\`git push ${pushRemoteName} ${branch}\`)`
-              : `push branch \`${branch}\`${aheadCount > 0 ? ` (${aheadCount} ${aheadCount === 1 ? "commit" : "commits"} ahead)` : ""} to \`${statusState.upstream}\` (\`git push\`)`
           const groups = statusState.groups || {}
           const stagedEntries = groups.staged || []
           const unstagedEntries = groups.unstaged || []
-          const trackedChanges = stagedEntries.length + unstagedEntries.length
-          let prompt
-          if (trackedChanges > 0) {
-            const useStaged = stagedEntries.length > 0
-            const fileLines = (useStaged
-              ? stagedEntries.map((entry) => `- ${entry.code} ${entry.origPath ? `${entry.origPath} -> ${entry.path}` : entry.path}`)
-              : unstagedEntries.map((entry) => `- ${entry.code} ${entry.path}`)
-            ).slice(0, 50)
-            const commitInstruction = useStaged
-              ? "review the currently staged Git changes (git diff --cached), write a concise commit message, and run git commit"
-              : "review the current tracked Git changes (git diff), stage only the listed changed files (do not stage untracked files), write a concise commit message, and run git commit"
-            prompt = [
-              `In ${dir}, ${commitInstruction}, then ${pushInstruction}. Report the result clearly.`,
-              "",
-              useStaged ? "Staged files:" : "Changed files:",
-              ...fileLines,
-            ].join("\n")
-          } else {
-            prompt = `In ${dir}, ${pushInstruction}. Report the result clearly.`
+          const conflictEntries = groups.conflicts || []
+          if (conflictEntries.length > 0) {
+            store.gitAction = { busy: false, kind: null, error: "Resolve conflicts before pushing.", message: null }
+            changed.Fire()
+            return
           }
-          sendPromptToSession(prompt, "push", trackedChanges > 0 ? "Commit & push prompt sent to session." : "Push prompt sent to session.")
+          const trackedChanges = stagedEntries.length + unstagedEntries.length
+          const autoMessage = trackedChanges > 0 ? suggestCommitMessage(statusState) : ""
+          if (trackedChanges > 0 && !autoMessage) {
+            store.gitAction = { busy: false, kind: null, error: "Could not generate a commit message.", message: null }
+            changed.Fire()
+            return
+          }
+          const actionDir = store.activeDir
+          const branch = statusState.branch
+          const settingUpstream = !statusState.upstream
+          store.gitAction = {
+            busy: true,
+            kind: "push",
+            error: null,
+            message: trackedChanges > 0 ? "Committing and pushing…" : "Pushing…",
+          }
+          changed.Fire()
+          task.spawn(async () => {
+            try {
+              let committed = false
+              if (trackedChanges > 0) {
+                const commitRes = await commitTrackedChanges(dir, statusState, autoMessage)
+                if (store.activeDir !== actionDir) return
+                if (!commitRes.ok) {
+                  store.gitAction = { busy: false, kind: null, error: commitRes.error, message: null }
+                  changed.Fire()
+                  return
+                }
+                committed = true
+              }
+              const pushArgs = ["push", ...(settingUpstream ? ["-u"] : []), pushRemoteName, branch]
+              const pushRes = await runGit(dir, pushArgs, 120)
+              if (store.activeDir !== actionDir) return
+              if (!pushRes.ok) {
+                store.gitAction = {
+                  busy: false,
+                  kind: null,
+                  error: String(pushRes.stderr || pushRes.stdout || pushRes.error || "git push failed.").trim().slice(0, 500),
+                  message: null,
+                }
+                changed.Fire()
+                return
+              }
+              store.gitAction = {
+                busy: false,
+                kind: null,
+                error: null,
+                message: committed
+                  ? `Committed and pushed ${branch} to ${pushRemoteName}.`
+                  : `Pushed ${branch} to ${pushRemoteName}.`,
+              }
+              refreshStatus(actionDir, { silent: true })
+              if (store.branchesState.status !== "idle") refreshBranches(actionDir, { silent: true })
+              if (store.gitState.status !== "idle") refreshGit(actionDir, { silent: true })
+            } catch (error) {
+              if (store.activeDir !== actionDir) return
+              store.gitAction = {
+                busy: false,
+                kind: null,
+                error: String(error.message || error).slice(0, 500),
+                message: null,
+              }
+            }
+            changed.Fire()
+          })
         }
 
         function discardEntry(entry) {
@@ -2308,6 +2399,111 @@
           })
         }
 
+        function refreshAfterLocalRollback(dir) {
+          if (store.activeDir !== dir) return
+          refreshStatus(dir, { silent: true })
+          if (
+            typeof services.refreshCode === "function" &&
+            store.codeState?.status !== "idle" &&
+            store.codeState?.status !== "no-workspace"
+          ) {
+            services.refreshCode(dir, { silent: true })
+            const openFile = store.codeFileState?.path || null
+            if (openFile && typeof services.loadCodeFile === "function") {
+              services.loadCodeFile(openFile, { silent: true })
+            }
+          }
+        }
+
+        function rollbackLocalChanges() {
+          if (store.gitAction?.busy) return
+          const statusState = store.statusState
+          const dir = statusState.repoRoot || store.activeDir
+          if (!dir || statusState.status !== "ready") return
+          const fail = (error) => {
+            store.gitAction = {
+              busy: false,
+              kind: null,
+              error: String(error || "Rollback failed.").trim().slice(0, 500),
+              message: null,
+            }
+            changed.Fire()
+          }
+          if (statusState.initial) {
+            fail("No commits yet — nothing to roll back to.")
+            return
+          }
+          const staged = statusState.groups?.staged?.length || 0
+          const unstaged = statusState.groups?.unstaged?.length || 0
+          const untracked = statusState.groups?.untracked?.length || 0
+          const conflicts = statusState.groups?.conflicts?.length || 0
+          const total = staged + unstaged + untracked + conflicts
+          if (total === 0) {
+            store.gitAction = { busy: false, kind: null, error: null, message: "No local changes to roll back." }
+            changed.Fire()
+            return
+          }
+          if (!Dialog?.ConfirmAsync) {
+            fail("Confirmation dialog is unavailable — rollback aborted for safety.")
+            return
+          }
+          const parts = []
+          if (staged > 0) parts.push(`${staged} staged ${staged === 1 ? "file" : "files"}`)
+          if (unstaged > 0) parts.push(`${unstaged} unstaged ${unstaged === 1 ? "file" : "files"}`)
+          if (untracked > 0) parts.push(`${untracked} untracked ${untracked === 1 ? "entry" : "entries"}`)
+          if (conflicts > 0) parts.push(`${conflicts} ${conflicts === 1 ? "conflict" : "conflicts"}`)
+          const actionDir = store.activeDir
+          task.spawn(async () => {
+            let confirmed = false
+            try {
+              confirmed = Boolean(await Dialog.ConfirmAsync({
+                title: "Rollback local changes?",
+                body: `Runs \`git reset --hard HEAD\` and \`git clean -fd\` to permanently discard ${parts.join(", ")}. Ignored files are kept. This cannot be undone.`,
+                confirmLabel: "Rollback",
+                cancelLabel: "Cancel",
+                destructive: true,
+              }))
+            } catch {
+              confirmed = false
+            }
+            if (!confirmed || store.activeDir !== actionDir || store.gitAction?.busy) return
+            store.gitAction = { busy: true, kind: "rollback-changes", error: null, message: "Rolling back local changes…" }
+            changed.Fire()
+            try {
+              const resetRes = await runGit(dir, ["reset", "--hard", "HEAD"], 60)
+              if (store.activeDir !== actionDir) return
+              if (!resetRes.ok) {
+                const detail = String(resetRes.stderr || resetRes.stdout || resetRes.error || "git reset failed.").trim().slice(0, 500)
+                store.gitAction = { busy: false, kind: null, error: detail, message: null }
+                refreshAfterLocalRollback(actionDir)
+                changed.Fire()
+                return
+              }
+              const cleanRes = await runGit(dir, ["clean", "-fd"], 60)
+              if (store.activeDir !== actionDir) return
+              if (!cleanRes.ok) {
+                const detail = String(cleanRes.stderr || cleanRes.stdout || cleanRes.error || "git clean failed.").trim().slice(0, 500)
+                store.gitAction = { busy: false, kind: null, error: detail, message: null }
+                refreshAfterLocalRollback(actionDir)
+                changed.Fire()
+                return
+              }
+              store.gitAction = { busy: false, kind: null, error: null, message: "Rolled back local changes to HEAD." }
+              refreshAfterLocalRollback(actionDir)
+              changed.Fire()
+            } catch (error) {
+              if (store.activeDir !== actionDir) return
+              store.gitAction = {
+                busy: false,
+                kind: null,
+                error: String(error?.message || error).slice(0, 500),
+                message: null,
+              }
+              changed.Fire()
+            }
+          })
+        }
+
         function undoLastCommit() {
           if (store.gitAction?.busy) return
           const statusState = store.statusState
@@ -2371,8 +2567,416 @@
             changed.Fire()
             return
           }
-          const prompt = `In ${dir}, initialize a Git repository (git init) and report the result clearly.`
-          sendPromptToSession(prompt, "init", "Git init prompt sent to session.")
+          if (!store.activeDir) store.activeDir = dir
+          runGitAction(["init"], {
+            kind: "init",
+            timeout: 30,
+            refreshGitLog: true,
+            refreshBranches: true,
+            refreshRepoInfo: true,
+            onSuccess: () => "Initialized empty Git repository.",
+          })
+        }
+
+        return { runGitAction, stageEntry, unstageEntry, stageAll, unstageAll, commitChanges, pushChanges, discardEntry, discardAll, rollbackLocalChanges, undoLastCommit, initRepository }
+      }
+
+      module.exports = {
+        createGitActionServices,
+      }
+    },
+    "src/release.js": (module, exports, require, __require) => {
+      const DEFAULT_CHANGELOG_HEADER = [
+        "# Changelog",
+        "",
+        "All notable changes to this project will be documented in this file.",
+        "",
+        "The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),",
+        "and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).",
+      ].join("\n")
+
+      const CATEGORY_ORDER = ["Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"]
+
+      const CATEGORY_BY_TYPE = {
+        feat: "Added",
+        fix: "Fixed",
+        perf: "Changed",
+        refactor: "Changed",
+        docs: "Changed",
+        revert: "Fixed",
+        security: "Security",
+        deprecate: "Deprecated",
+        remove: "Removed",
+      }
+
+      const IGNORED_COMMIT_TYPES = new Set(["chore", "build", "ci", "test", "style"])
+
+      function normalizeVersion(raw) {
+        return String(raw || "").trim().replace(/^v/i, "")
+      }
+
+      function parseSemver(raw) {
+        const match = normalizeVersion(raw).match(/^(\d+)\.(\d+)\.(\d+)$/)
+        if (!match) return null
+        return {
+          major: Number(match[1]),
+          minor: Number(match[2]),
+          patch: Number(match[3]),
+        }
+      }
+
+      function isSemverVersion(raw) {
+        return Boolean(parseSemver(raw))
+      }
+
+      function compareVersions(left, right) {
+        const a = parseSemver(left)
+        const b = parseSemver(right)
+        if (!a || !b) return null
+        for (const key of ["major", "minor", "patch"]) {
+          if (a[key] !== b[key]) return a[key] > b[key] ? 1 : -1
+        }
+        return 0
+      }
+
+      function bumpVersion(raw, level) {
+        const parsed = parseSemver(raw)
+        if (!parsed) return ""
+        if (level === "major") return `${parsed.major + 1}.0.0`
+        if (level === "minor") return `${parsed.major}.${parsed.minor + 1}.0`
+        return `${parsed.major}.${parsed.minor}.${parsed.patch + 1}`
+      }
+
+      function formatLocalDate(date) {
+        const value = date instanceof Date ? date : new Date()
+        const year = value.getFullYear()
+        const month = String(value.getMonth() + 1).padStart(2, "0")
+        const day = String(value.getDate()).padStart(2, "0")
+        return `${year}-${month}-${day}`
+      }
+
+      function parseCommitLog(output) {
+        const commits = []
+        for (const rawRecord of String(output || "").split("\x1e")) {
+          const record = rawRecord.replace(/^\r?\n+/, "")
+          if (!record.trim()) continue
+          const sep = record.indexOf("\x1f")
+          const subject = (sep >= 0 ? record.slice(0, sep) : record).trim()
+          const body = sep >= 0 ? record.slice(sep + 1).trim() : ""
+          if (subject) commits.push({ subject, body })
+        }
+        return commits
+      }
+
+      function classifyCommit(commit) {
+        const subject = String(commit?.subject || "").trim()
+        const body = String(commit?.body || "")
+        const match = subject.match(/^([A-Za-z]+)(?:\(([^)]*)\))?(!)?:\s*(.+)$/)
+        const type = match ? match[1].toLowerCase() : ""
+        const scope = match?.[2]?.trim() || ""
+        const description = match ? match[4].trim() : subject
+        const breaking = Boolean(match?.[3]) || /(^|\n)BREAKING[ -]CHANGE:/i.test(body)
+        const category = CATEGORY_BY_TYPE[type] || (IGNORED_COMMIT_TYPES.has(type) ? "" : "Changed")
+        return { subject, type, scope, description, breaking, category }
+      }
+
+      function detectBumpLevel(commits) {
+        const classified = (commits || []).map(classifyCommit)
+        const breaking = classified.find((commit) => commit.breaking)
+        if (breaking) {
+          return {
+            level: "major",
+            reason: `breaking change in "${breaking.subject}"`,
+          }
+        }
+        const feature = classified.find((commit) => commit.type === "feat")
+        if (feature) {
+          return {
+            level: "minor",
+            reason: `new feature in "${feature.subject}"`,
+          }
+        }
+        return {
+          level: "patch",
+          reason: classified.length > 0 ? "changes since the latest tag are fixes/maintenance" : "no new features or breaking changes",
+        }
+      }
+
+      function buildChangelogBody(commits, version) {
+        const grouped = new Map()
+        for (const commit of (commits || []).map(classifyCommit)) {
+          if (!commit.category) continue
+          if (!grouped.has(commit.category)) grouped.set(commit.category, [])
+          const prefix = commit.breaking ? "**Breaking:** " : ""
+          const scope = commit.scope ? `**${commit.scope}:** ` : ""
+          const line = `- ${prefix}${scope}${commit.description}`
+          const bucket = grouped.get(commit.category)
+          if (!bucket.includes(line)) bucket.push(line)
+        }
+        const sections = []
+        for (const category of CATEGORY_ORDER) {
+          const lines = grouped.get(category)
+          if (!lines || lines.length === 0) continue
+          sections.push(`### ${category}\n${lines.join("\n")}`)
+        }
+        if (sections.length === 0) {
+          sections.push(`### Changed\n- Release v${version}.`)
+        }
+        return sections.join("\n\n")
+      }
+
+      function extractChangelogSection(text, version) {
+        const normalized = String(text || "").replace(/\r\n/g, "\n")
+        if (!normalized.trim()) return ""
+        const escaped = normalizeVersion(version).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+        const headingRe = new RegExp(`^## \\[v?${escaped}\\](?:\\s+-\\s+[^\\n]+)?\\s*$`, "m")
+        const match = headingRe.exec(normalized)
+        if (!match) return ""
+        const afterStart = match.index + match[0].length
+        const rest = normalized.slice(afterStart)
+        const next = /^## \[/m.exec(rest)
+        return (next ? rest.slice(0, next.index) : rest).trim()
+      }
+
+      function insertChangelogSection(text, section) {
+        const normalized = String(text || "").replace(/\r\n/g, "\n")
+        if (!normalized.trim()) {
+          return `${DEFAULT_CHANGELOG_HEADER}\n\n## [Unreleased]\n\n${section}\n`
+        }
+        let insertAt = -1
+        const unreleased = /^## \[Unreleased\][^\n]*\n?/m.exec(normalized)
+        if (unreleased) {
+          const afterStart = unreleased.index + unreleased[0].length
+          const remainder = normalized.slice(afterStart)
+          const next = /^## \[/m.exec(remainder)
+          insertAt = next ? afterStart + next.index : normalized.length
+        } else {
+          const firstVersion = /^## \[/m.exec(normalized)
+          insertAt = firstVersion ? firstVersion.index : normalized.length
+        }
+        const before = normalized.slice(0, insertAt).replace(/\n+$/, "")
+        const after = normalized.slice(insertAt).replace(/^\n+/, "")
+        const glued = after ? `${before}\n\n${section}\n\n${after}` : `${before}\n\n${section}`
+        return `${glued.replace(/\n+$/, "")}\n`
+      }
+
+      function updatePluginTomlVersion(text, version) {
+        const source = String(text || "")
+        const re = /^(\s*version\s*=\s*["'])([^"']*)(["'])(.*)$/m
+        if (!re.test(source)) return null
+        const next = source.replace(re, (_full, start, _value, end, rest) => `${start}${version}${end}${rest}`)
+        return next === source ? source : next
+      }
+
+      function updatePackageJsonVersion(text, version) {
+        const source = String(text || "")
+        const re = /^(\s{0,4}"version"\s*:\s*")([^"]*)(")/m
+        if (!re.test(source)) return null
+        const next = source.replace(re, (_full, start, _value, end) => `${start}${version}${end}`)
+        try {
+          JSON.parse(next)
+        } catch {
+          return null
+        }
+        return next
+      }
+
+      function planRelease(input) {
+        const currentVersion = normalizeVersion(input?.currentVersion)
+        if (!isSemverVersion(currentVersion)) {
+          return { ok: false, error: `Could not determine a valid SemVer version from "${input?.currentVersion || ""}".` }
+        }
+        const latestTagRaw = String(input?.latestTag || "").trim()
+        const latestTag = latestTagRaw ? normalizeVersion(latestTagRaw) : ""
+        const tagIsSemver = Boolean(latestTag) && isSemverVersion(latestTag)
+        const commits = Array.isArray(input?.commits) ? input.commits : []
+        const today = input?.today || formatLocalDate(new Date())
+
+        let suggestedVersion = currentVersion
+        let level = "prepared"
+        let reason = "no SemVer release tag exists yet"
+        if (tagIsSemver) {
+          const cmp = compareVersions(currentVersion, latestTag)
+          if (cmp < 0) {
+            return {
+              ok: false,
+              error: `Current version ${currentVersion} is lower than latest tag v${latestTag}.`,
+            }
+          }
+          if (cmp > 0) {
+            suggestedVersion = currentVersion
+            level = "prepared"
+            reason = `manifest version ${currentVersion} is already ahead of latest tag v${latestTag}`
+          } else {
+            const bump = detectBumpLevel(commits)
+            level = bump.level
+            suggestedVersion = bumpVersion(currentVersion, bump.level)
+            reason = bump.reason
+          }
+        } else if (latestTagRaw) {
+          reason = `latest tag "${latestTagRaw}" is not SemVer; using manifest version ${currentVersion}`
+        }
+
+        const explicit = input?.explicitVersion !== undefined && input?.explicitVersion !== null && String(input.explicitVersion).trim() !== ""
+          ? normalizeVersion(input.explicitVersion)
+          : ""
+        const version = explicit || suggestedVersion
+        if (!isSemverVersion(version)) {
+          return { ok: false, error: `Invalid SemVer version "${input?.explicitVersion}".` }
+        }
+        if (compareVersions(version, currentVersion) < 0) {
+          return {
+            ok: false,
+            error: `Version ${version} is lower than current version ${currentVersion}.`,
+          }
+        }
+
+        const pluginTomlText = String(input?.pluginTomlText || "")
+        const nextPluginToml = updatePluginTomlVersion(pluginTomlText, version)
+        if (nextPluginToml === null) {
+          return { ok: false, error: "Could not find a version field in plugin.toml." }
+        }
+        const packageJsonText = String(input?.packageJsonText || "")
+        let nextPackageJson = packageJsonText
+        if (packageJsonText.trim()) {
+          nextPackageJson = updatePackageJsonVersion(packageJsonText, version)
+          if (nextPackageJson === null) {
+            return { ok: false, error: "Could not update the version field in package.json." }
+          }
+        }
+        const changelogText = String(input?.changelogText || "")
+        const existingNotes = extractChangelogSection(changelogText, version)
+        let nextChangelog = changelogText
+        let notes = existingNotes
+        if (!existingNotes) {
+          const body = buildChangelogBody(commits, version)
+          const section = `## [${version}] - ${today}\n\n${body}`
+          nextChangelog = insertChangelogSection(changelogText, section)
+          notes = body
+        }
+
+        const updates = []
+        if (nextPluginToml !== pluginTomlText) {
+          updates.push({ fileName: "plugin.toml", original: pluginTomlText, content: nextPluginToml })
+        }
+        if (packageJsonText.trim() && nextPackageJson !== packageJsonText) {
+          updates.push({ fileName: "package.json", original: packageJsonText, content: nextPackageJson })
+        }
+        if (nextChangelog !== changelogText) {
+          updates.push({ fileName: "CHANGELOG.md", original: changelogText, content: nextChangelog })
+        }
+
+        return {
+          ok: true,
+          version,
+          suggestedVersion,
+          level,
+          reason,
+          updates,
+          notes: notes || `Release v${version}.`,
+        }
+      }
+
+      module.exports = {
+        normalizeVersion,
+        parseSemver,
+        isSemverVersion,
+        compareVersions,
+        bumpVersion,
+        formatLocalDate,
+        parseCommitLog,
+        detectBumpLevel,
+        buildChangelogBody,
+        extractChangelogSection,
+        updatePluginTomlVersion,
+        updatePackageJsonVersion,
+        planRelease,
+      }
+    },
+    "src/services/git-release.js": (module, exports, require, __require) => {
+      const { parseGithubRepoUrl, formatGithubRepoSlug, resolvePushRemoteName, isSemverVersion } = __require("src/utils.js")
+      const { parsePluginTomlMeta } = __require("src/parsers.js")
+      const { planRelease, parseCommitLog, formatLocalDate, normalizeVersion } = __require("src/release.js")
+
+      const GH_ENV = { GH_HOST: "github.com", GH_PROMPT_DISABLED: "1" }
+
+      function createGitReleaseServices(ctx, services) {
+        const { Process, Workspace, Dialog, store, changed } = ctx
+        const runGit = (...args) => services.runGit(...args)
+        const refreshStatus = (...args) => services.refreshStatus(...args)
+        const refreshGit = (...args) => services.refreshGit(...args)
+        const refreshBranches = (...args) => services.refreshBranches(...args)
+        const refreshRepoInfo = (...args) => services.refreshRepoInfo(...args)
+
+        function setAction(action) {
+          store.gitAction = action
+          changed.Fire()
+        }
+
+        function fail(message) {
+          setAction({
+            busy: false,
+            kind: null,
+            error: String(message || "Release failed.").trim().slice(0, 500),
+            message: null,
+          })
+        }
+
+        function done(message) {
+          setAction({ busy: false, kind: null, error: null, message })
+        }
+
+        function gitDetail(res, fallback) {
+          return String(res?.stderr || res?.stdout || res?.error || fallback || "Git command failed.").trim().slice(0, 500)
+        }
+
+        async function readOptionalText(fileName) {
+          if (!Workspace?.ReadFileAsync) {
+            throw new Error("Workspace file access is unavailable.")
+          }
+          try {
+            const res = await Workspace.ReadFileAsync(fileName)
+            if (typeof res?.text === "string") return { exists: true, text: res.text }
+            return { exists: false, text: "" }
+          } catch {
+            return { exists: false, text: "" }
+          }
+        }
+
+        async function writeText(fileName, content) {
+          if (!Workspace?.WriteFileAsync) {
+            throw new Error("Workspace file writes are unavailable.")
+          }
+          const res = await Workspace.WriteFileAsync(fileName, content)
+          if (!res?.ok) {
+            throw new Error(String(res?.error || `Could not write ${fileName}.`).trim())
+          }
+        }
+
+        async function restoreFiles(dir, updates, existed) {
+          const names = updates.map((update) => update.fileName)
+          if (names.length > 0) {
+            await runGit(dir, ["reset", "-q", "--", ...names], 15)
+          }
+          for (const update of updates) {
+            if (existed[update.fileName]) {
+              try {
+                await writeText(update.fileName, update.original)
+              } catch {}
+            } else if (Workspace?.DeleteFileAsync) {
+              try {
+                await Workspace.DeleteFileAsync(update.fileName)
+              } catch {}
+            }
+          }
+        }
+
+        function refreshAfterRelease(dir) {
+          if (store.activeDir !== dir) return
+          refreshStatus(dir, { silent: true })
+          if (store.branchesState.status !== "idle") refreshBranches(dir, { silent: true })
+          if (store.gitState.status !== "idle") refreshGit(dir, { silent: true })
+          refreshRepoInfo(dir, { force: true })
         }
 
         function releasePlugin() {
@@ -2382,66 +2986,288 @@
           const dir = statusState.repoRoot || store.activeDir
           if (!dir || statusState.status !== "ready") return
           if (!repoInfo?.hasPluginToml) {
-            store.gitAction = { busy: false, kind: null, error: "No plugin.toml found in this workspace.", message: null }
-            changed.Fire()
+            fail("No plugin.toml found in this workspace.")
             return
           }
           if ((statusState.groups?.conflicts?.length || 0) > 0) {
-            store.gitAction = { busy: false, kind: null, error: "Resolve conflicts before releasing.", message: null }
-            changed.Fire()
+            fail("Resolve conflicts before releasing.")
             return
           }
           if (statusState.initial) {
-            store.gitAction = { busy: false, kind: null, error: "No commits yet.", message: null }
-            changed.Fire()
+            fail("No commits yet.")
             return
           }
           if (statusState.detached || !statusState.branch) {
-            store.gitAction = { busy: false, kind: null, error: "Cannot release from a detached HEAD.", message: null }
-            changed.Fire()
+            fail("Cannot release from a detached HEAD.")
             return
           }
           if (!statusState.remoteName) {
-            store.gitAction = { busy: false, kind: null, error: "No Git remote configured.", message: null }
-            changed.Fire()
-            return
-          }
-          const groups = statusState.groups || {}
-          const hasWorkingChanges = (groups.staged?.length || 0) + (groups.unstaged?.length || 0) + (groups.untracked?.length || 0) > 0
-          if (repoInfo.latestTag && repoInfo.commitsSinceTag === 0 && !hasWorkingChanges) {
-            store.gitAction = { busy: false, kind: null, error: `No changes since ${repoInfo.latestTag}.`, message: null }
-            changed.Fire()
+            fail("No Git remote configured.")
             return
           }
           const currentVersion = repoInfo.pluginVersion || repoInfo.projectVersion
           if (!isSemverVersion(currentVersion)) {
-            store.gitAction = { busy: false, kind: null, error: `Could not determine a valid SemVer version from "${currentVersion}".`, message: null }
-            changed.Fire()
+            fail(`Could not determine a valid SemVer version from "${currentVersion}".`)
             return
           }
-          const targetManifests = repoInfo.hasPackageJson ? "`plugin.toml` and `package.json`" : "`plugin.toml`"
-          const slug = repoInfo.githubRepoUrl ? formatGithubRepoSlug(repoInfo.githubRepoUrl) : ""
-          const updateTarget = slug ? `github:${slug}` : repoInfo.pluginId
-          const latestTag = repoInfo.latestTag || "none"
-          const branchTarget = `${statusState.remoteName}/${statusState.branch}`
-          const prompt = [
-            `In ${dir}, prepare and publish the next release following the app-versioning rules (SemVer 2.0.0, Keep a Changelog, annotated tags). The user already pressed the Release button, so treat that as explicit approval to proceed without asking for further confirmation:`,
-            `Current version: \`${currentVersion}\` in ${targetManifests}; latest tag: \`${latestTag}\`.`,
-            "",
-            "1. Review changes since the latest tag and the working tree; identify all version sources and whether CHANGELOG.md exists.",
-            "2. Determine the appropriate SemVer bump (MAJOR, MINOR, or PATCH) with a reason based on the actual changes. Do not pause for confirmation.",
-            `3. Update the version in ${targetManifests} (and rebuild the bundle if the repo has a build/bundle script), update CHANGELOG.md using Keep a Changelog (create it if missing), and run the relevant checks.`,
-            `4. Commit and push to \`${branchTarget}\`, wait for GitHub Actions CI to pass, create and push annotated tag \`vX.Y.Z\`, publish GitHub Release \`vX.Y.Z\` with concise release notes, then update the installed plugin (\`opencode plugin update ${updateTarget}\`) and verify the installed version.`,
-            "Never delete, move, or overwrite an already published version tag; if a mistake happens after publishing, create a new patch release. Do not ask for confirmation at any step; report each step and result clearly.",
-          ].join("\n")
-          sendPromptToSession(prompt, "release", "Release prompt sent to session.")
+          const groups = statusState.groups || {}
+          const hasWorkingChanges = (groups.staged?.length || 0) + (groups.unstaged?.length || 0) + (groups.untracked?.length || 0) > 0
+          if (hasWorkingChanges) {
+            fail("Commit or stash local changes before releasing.")
+            return
+          }
+          if (repoInfo.latestTag && repoInfo.commitsSinceTag === 0 && !hasWorkingChanges) {
+            fail(`No changes since ${repoInfo.latestTag}.`)
+            return
+          }
+          const pushRemoteName = resolvePushRemoteName(statusState, repoInfo)
+          if (!pushRemoteName) {
+            fail("No Git remote configured.")
+            return
+          }
+          if (!Dialog?.PromptAsync) {
+            fail("Version dialog is unavailable.")
+            return
+          }
+          if (!Workspace?.WriteFileAsync) {
+            fail("Workspace file writes are unavailable.")
+            return
+          }
+          const actionDir = store.activeDir
+          const branch = statusState.branch
+          const settingUpstream = !statusState.upstream
+          setAction({ busy: true, kind: "release", error: null, message: "Preparing release…" })
+
+          task.spawn(async () => {
+            try {
+              const cleanRes = await runGit(dir, ["status", "--porcelain"], 15)
+              if (store.activeDir !== actionDir) return
+              if (!cleanRes.ok) {
+                fail(gitDetail(cleanRes, "Could not read working tree status."))
+                return
+              }
+              if (String(cleanRes.stdout || "").trim() !== "") {
+                fail("Commit or stash local changes before releasing.")
+                return
+              }
+
+              const [pluginToml, packageJson, changelog] = await Promise.all([
+                readOptionalText("plugin.toml"),
+                readOptionalText("package.json"),
+                readOptionalText("CHANGELOG.md"),
+              ])
+              if (store.activeDir !== actionDir) return
+              if (!pluginToml.exists) {
+                fail("plugin.toml not found in this workspace.")
+                return
+              }
+              const pluginMeta = parsePluginTomlMeta(pluginToml.text)
+              const freshVersion = pluginMeta?.version || repoInfo.pluginVersion || repoInfo.projectVersion
+
+              const tagRes = await runGit(dir, ["describe", "--tags", "--abbrev=0"], 15)
+              if (store.activeDir !== actionDir) return
+              const latestTag = tagRes.ok
+                ? String(tagRes.stdout || "").trim().split(/\r?\n/)[0]
+                : repoInfo.latestTag || ""
+              const range = latestTag ? `${latestTag}..HEAD` : "HEAD"
+              const logRes = await runGit(dir, ["log", "--max-count=100", `--format=%s%x1f%b%x1e`, range], 15)
+              if (store.activeDir !== actionDir) return
+              const commits = logRes.ok ? parseCommitLog(logRes.stdout) : []
+              const baseInput = {
+                currentVersion: freshVersion,
+                latestTag,
+                commits,
+                today: formatLocalDate(new Date()),
+                pluginTomlText: pluginToml.text,
+                packageJsonText: packageJson.text,
+                changelogText: changelog.text,
+              }
+              const draft = planRelease(baseInput)
+              if (!draft.ok) {
+                fail(draft.error)
+                return
+              }
+
+              let typed = null
+              try {
+                typed = await Dialog.PromptAsync({
+                  title: `Release v${draft.suggestedVersion}`,
+                  body: [
+                    `Current: v${normalizeVersion(freshVersion)}${latestTag ? ` · latest tag: ${latestTag}` : ""}`,
+                    `Suggested: v${draft.suggestedVersion} (${draft.level} — ${draft.reason}).`,
+                    "",
+                    "Edit the version if needed. This will update plugin.toml/package.json/CHANGELOG.md, commit, create an annotated tag, push branch and tag, and publish a GitHub Release when available.",
+                  ].join("\n"),
+                  initial: draft.suggestedVersion,
+                  placeholder: draft.suggestedVersion,
+                  confirmLabel: "Release",
+                  cancelLabel: "Cancel",
+                })
+              } catch {
+                typed = null
+              }
+              if (store.activeDir !== actionDir) return
+              if (typed === null || typed === undefined) {
+                setAction({ busy: false, kind: null, error: null, message: null })
+                return
+              }
+              const chosen = String(typed).trim()
+              if (!chosen) {
+                fail("Enter a version to release.")
+                return
+              }
+              const plan = planRelease({ ...baseInput, explicitVersion: chosen })
+              if (!plan.ok) {
+                fail(plan.error)
+                return
+              }
+              const tagName = `v${plan.version}`
+              const existingTag = await runGit(dir, ["rev-parse", "--verify", "-q", `refs/tags/${tagName}`], 15)
+              if (store.activeDir !== actionDir) return
+              if (existingTag.ok) {
+                fail(`Tag ${tagName} already exists.`)
+                return
+              }
+
+              let slug = formatGithubRepoSlug(repoInfo.githubRepoUrl || statusState.githubRepoUrl || "")
+              const pushUrlRes = await runGit(dir, ["remote", "get-url", pushRemoteName], 15)
+              if (store.activeDir !== actionDir) return
+              if (pushUrlRes.ok) {
+                const pushGithubUrl = parseGithubRepoUrl(pushUrlRes.stdout)
+                const pushSlug = formatGithubRepoSlug(pushGithubUrl || "")
+                if (pushSlug) slug = pushSlug
+              }
+              if (slug) {
+                const ghPreflight = await Process.RunAsync({
+                  program: "gh",
+                  args: ["repo", "view", slug, "--json", "nameWithOwner"],
+                  env: GH_ENV,
+                  timeout: 15,
+                })
+                if (store.activeDir !== actionDir) return
+                if (!ghPreflight.ok) {
+                  fail(`Cannot publish GitHub Release for ${slug}: ${gitDetail(ghPreflight, "GitHub CLI check failed.")}`)
+                  return
+                }
+              }
+
+              const existed = {
+                "plugin.toml": pluginToml.exists,
+                "package.json": packageJson.exists,
+                "CHANGELOG.md": changelog.exists,
+              }
+              const updates = plan.updates
+              const written = []
+              try {
+                for (const update of updates) {
+                  await writeText(update.fileName, update.content)
+                  written.push(update)
+                }
+              } catch (error) {
+                await restoreFiles(dir, written, existed)
+                fail(String(error.message || error))
+                return
+              }
+              if (store.activeDir !== actionDir) return
+
+              let commitCreated = false
+              let tagCreated = false
+              if (updates.length > 0) {
+                const names = updates.map((update) => update.fileName)
+                const addRes = await runGit(dir, ["add", "--", ...names], 30)
+                if (store.activeDir !== actionDir) return
+                if (!addRes.ok) {
+                  await restoreFiles(dir, updates, existed)
+                  fail(gitDetail(addRes, "git add failed."))
+                  return
+                }
+                const commitRes = await runGit(dir, ["commit", "-m", `chore(release): ${tagName}`], 60)
+                if (store.activeDir !== actionDir) return
+                if (!commitRes.ok) {
+                  await restoreFiles(dir, updates, existed)
+                  fail(gitDetail(commitRes, "git commit failed."))
+                  return
+                }
+                commitCreated = true
+              }
+
+              const tagCreateRes = await runGit(dir, ["tag", "-a", tagName, "-m", `Release ${tagName}`], 30)
+              if (store.activeDir !== actionDir) return
+              if (!tagCreateRes.ok) {
+                if (commitCreated) await runGit(dir, ["reset", "--soft", "HEAD~1"], 15)
+                await restoreFiles(dir, updates, existed)
+                fail(gitDetail(tagCreateRes, "git tag failed."))
+                return
+              }
+              tagCreated = true
+
+              const pushBranchArgs = ["push", ...(settingUpstream ? ["-u"] : []), pushRemoteName, branch]
+              const pushBranchRes = await runGit(dir, pushBranchArgs, 120)
+              if (store.activeDir !== actionDir) return
+              if (!pushBranchRes.ok) {
+                if (tagCreated) await runGit(dir, ["tag", "-d", tagName], 15)
+                if (commitCreated) await runGit(dir, ["reset", "--soft", "HEAD~1"], 15)
+                await restoreFiles(dir, updates, existed)
+                fail(gitDetail(pushBranchRes, "git push failed."))
+                return
+              }
+
+              const pushTagRes = await runGit(dir, ["push", pushRemoteName, `refs/tags/${tagName}`], 120)
+              if (store.activeDir !== actionDir) return
+              if (!pushTagRes.ok) {
+                refreshAfterRelease(actionDir)
+                fail(`Branch pushed, but pushing tag ${tagName} failed: ${gitDetail(pushTagRes, "git push tag failed.")}. The tag exists locally; run: git push ${pushRemoteName} ${tagName}`)
+                return
+              }
+
+              let githubPublished = false
+              if (slug) {
+                const ghRes = await Process.RunAsync({
+                  program: "gh",
+                  args: [
+                    "release",
+                    "create",
+                    tagName,
+                    "--repo",
+                    slug,
+                    "--title",
+                    tagName,
+                    "--notes",
+                    plan.notes,
+                    "--verify-tag",
+                    "--latest",
+                  ],
+                  env: GH_ENV,
+                  timeout: 60,
+                })
+                if (store.activeDir !== actionDir) return
+                if (!ghRes.ok) {
+                  refreshAfterRelease(actionDir)
+                  fail(`Release ${tagName} pushed, but GitHub Release creation failed: ${gitDetail(ghRes, "gh release create failed.")}`)
+                  return
+                }
+                githubPublished = true
+              }
+
+              const parts = [`Released ${tagName}`]
+              if (updates.length > 0) parts.push("release commit created")
+              parts.push(`tagged and pushed to ${pushRemoteName}`)
+              if (slug && githubPublished) parts.push("GitHub Release published")
+              if (!slug) parts.push("GitHub Release skipped (no GitHub remote)")
+              done(`${parts.join("; ")}.`)
+              refreshAfterRelease(actionDir)
+            } catch (error) {
+              if (store.activeDir !== actionDir) return
+              fail(String(error?.message || error))
+            }
+          })
         }
 
-        return { runGitAction, stageEntry, unstageEntry, stageAll, unstageAll, commitChanges, pushChanges, discardEntry, discardAll, undoLastCommit, initRepository, releasePlugin }
+        return { releasePlugin }
       }
 
       module.exports = {
-        createGitActionServices,
+        createGitReleaseServices,
       }
     },
     "src/services/git-log.js": (module, exports, require, __require) => {
@@ -3146,7 +3972,7 @@
       } = __require("src/parsers.js")
 
       function createBranchServices(ctx, services) {
-        const { Process, Workspace, Composer, Sessions, Server, Layout, Dialog, branchInput, stashInput, store, changed, resolveDirectory, runtime } = ctx
+        const { Process, Workspace, Sessions, Server, Dialog, branchInput, stashInput, store, changed, resolveDirectory, runtime } = ctx
         const runGit = (...args) => services.runGit(...args)
         const syncRepoInfo = (...args) => services.syncRepoInfo(...args)
         const refreshStatus = (...args) => services.refreshStatus(...args)
@@ -3714,32 +4540,6 @@
           })
         }
 
-        function placePromptInComposer(dir, prompt, successMessage) {
-          try {
-            if (Composer?.Active?.() && Composer?.SetText) {
-              Composer.SetText(prompt)
-              Composer.Focus?.()
-              store.branchAction = { busy: false, error: null, message: successMessage }
-              changed.Fire()
-              return
-            }
-          } catch {}
-          try {
-            if (Layout?.NewDraft) {
-              Layout.NewDraft(dir, prompt)
-              store.branchAction = { busy: false, error: null, message: "New draft opened — press Enter to run." }
-              changed.Fire()
-              return
-            }
-          } catch {}
-          store.branchAction = {
-            busy: false,
-            error: "Open a session to place this prompt in the composer.",
-            message: null,
-          }
-          changed.Fire()
-        }
-
         function mergeToMaster() {
           if (store.branchAction?.busy) return
           const state = store.branchesState
@@ -3756,18 +4556,88 @@
             changed.Fire()
             return
           }
-          const prompt = [
-            `In ${dir}, merge branch \`${name}\` into \`${MAIN_BRANCH}\`.`,
-            "",
-            "1. Check the working tree first; if there are uncommitted changes, report them instead of discarding them.",
-            `2. Switch to \`${MAIN_BRANCH}\` (\`git switch ${MAIN_BRANCH}\`), then merge \`${name}\` into \`${MAIN_BRANCH}\` (\`git merge ${name}\`).`,
-            "3. Resolve any merge conflicts carefully, then report the result clearly. Do not push unless asked.",
-          ].join("\n")
-          placePromptInComposer(
-            dir,
-            prompt,
-            `Merge prompt for ${name} → ${MAIN_BRANCH} placed in composer — press Enter to run.`,
-          )
+          if (!Dialog?.ConfirmAsync) {
+            store.branchAction = {
+              busy: false,
+              error: "Confirmation dialog is unavailable — merge aborted for safety.",
+              message: null,
+            }
+            changed.Fire()
+            return
+          }
+          const actionDir = store.activeDir
+          task.spawn(async () => {
+            let confirmed = false
+            try {
+              confirmed = Boolean(await Dialog.ConfirmAsync({
+                title: `Merge ${name} into ${MAIN_BRANCH}?`,
+                body: `Checks out "${MAIN_BRANCH}" and runs \`git merge --no-edit "${name}"\`. The working tree must be clean. Conflicts are left for you to resolve; nothing is pushed.`,
+                confirmLabel: `Merge into ${MAIN_BRANCH}`,
+                cancelLabel: "Cancel",
+              }))
+            } catch {
+              confirmed = false
+            }
+            if (!confirmed || store.activeDir !== actionDir || store.branchAction?.busy) return
+            store.branchAction = { busy: true, error: null, message: null }
+            changed.Fire()
+            try {
+              const cleanRes = await runGit(dir, ["status", "--porcelain"], 15)
+              if (store.activeDir !== actionDir) return
+              if (!cleanRes.ok) {
+                store.branchAction = {
+                  busy: false,
+                  error: String(cleanRes.stderr || cleanRes.stdout || cleanRes.error || "Could not read working tree status.").trim().slice(0, 500),
+                  message: null,
+                }
+                changed.Fire()
+                return
+              }
+              if (String(cleanRes.stdout || "").trim() !== "") {
+                store.branchAction = {
+                  busy: false,
+                  error: "Commit or stash local changes before merging.",
+                  message: null,
+                }
+                changed.Fire()
+                return
+              }
+              const switchRes = await runGit(dir, ["switch", MAIN_BRANCH], 30)
+              if (store.activeDir !== actionDir) return
+              if (!switchRes.ok) {
+                store.branchAction = {
+                  busy: false,
+                  error: String(switchRes.stderr || switchRes.stdout || switchRes.error || `Could not switch to ${MAIN_BRANCH}.`).trim().slice(0, 500),
+                  message: null,
+                }
+                changed.Fire()
+                return
+              }
+              const mergeRes = await runGit(dir, ["merge", "--no-edit", name], 60)
+              if (store.activeDir !== actionDir) return
+              if (!mergeRes.ok) {
+                const detail = String(mergeRes.stdout || mergeRes.stderr || mergeRes.error || "git merge failed.").trim().slice(0, 500)
+                store.branchAction = {
+                  busy: false,
+                  error: `Switched to ${MAIN_BRANCH}, but merging ${name} failed: ${detail}`,
+                  message: null,
+                }
+                refreshAfterSwitchChange(actionDir)
+                changed.Fire()
+                return
+              }
+              store.branchAction = { busy: false, error: null, message: `Merged ${name} into ${MAIN_BRANCH}.` }
+              refreshAfterSwitchChange(actionDir)
+            } catch (error) {
+              if (store.activeDir !== actionDir) return
+              store.branchAction = {
+                busy: false,
+                error: String(error.message || error).slice(0, 500),
+                message: null,
+              }
+            }
+            changed.Fire()
+          })
         }
 
         return { loadBranchesData, refreshBranches, fetchBranchesRemote, runBranchAction, checkoutBranch, createBranch, promptCreateBranch, deleteBranch, deleteActiveBranch, mergeToMaster }
@@ -4438,6 +5308,7 @@
       const { createGithubSearchServices } = __require("src/services/github-search.js")
       const { createStatusServices } = __require("src/services/status.js")
       const { createGitActionServices } = __require("src/services/git-actions.js")
+      const { createGitReleaseServices } = __require("src/services/git-release.js")
       const { createGitLogServices } = __require("src/services/git-log.js")
       const { createGithubActionServices } = __require("src/services/github-actions.js")
       const { createReleaseServices } = __require("src/services/releases.js")
@@ -4481,6 +5352,7 @@
         createGithubSearchServices(ctx, services),
         createStatusServices(ctx, services),
         createGitActionServices(ctx, services),
+        createGitReleaseServices(ctx, services),
         createGitLogServices(ctx, services),
         createGithubActionServices(ctx, services),
         createReleaseServices(ctx, services),
@@ -4530,6 +5402,7 @@
           unstageAll: services.unstageAll,
           discardEntry: services.discardEntry,
           discardAll: services.discardAll,
+          rollbackLocalChanges: services.rollbackLocalChanges,
           undoLastCommit: services.undoLastCommit,
           commitChanges: services.commitChanges,
           pushChanges: services.pushChanges,
@@ -5352,13 +6225,21 @@
           const isSendingCommit = busy && store.gitAction?.kind === "commit"
           const isSendingPush = busy && store.gitAction?.kind === "push"
           const isSendingRelease = busy && store.gitAction?.kind === "release"
+          const isRollingBack = busy && store.gitAction?.kind === "rollback-changes"
           const stagedCount = statusState.groups?.staged?.length || 0
           const unstagedCount = statusState.groups?.unstaged?.length || 0
           const untrackedCount = statusState.groups?.untracked?.length || 0
           const conflictsCount = statusState.groups?.conflicts?.length || 0
           const totalChanges = stagedCount + unstagedCount + untrackedCount
+          const localChangesCount = totalChanges + conflictsCount
           const commitChangesCount = stagedCount + unstagedCount
           const canCommit = !busy && conflictsCount === 0 && commitChangesCount > 0
+          const canRollbackChanges = !busy && !statusState.initial && localChangesCount > 0
+          const rollbackChangesHelp = statusState.initial
+            ? "No commits yet — nothing to roll back to"
+            : localChangesCount === 0
+              ? "No local changes to roll back"
+              : `Discard all local changes (${localChangesCount} ${localChangesCount === 1 ? "entry" : "entries"}: staged, unstaged, untracked, and conflicts) and reset to HEAD`
           const aheadCount = statusState.aheadBehind?.ahead || 0
           const hasUpstream = Boolean(statusState.upstream)
           const pushRemoteName = resolvePushRemoteName(statusState, activeRepoInfo)
@@ -5390,6 +6271,7 @@
             Boolean(statusState.branch) &&
             Boolean(statusState.remoteName) &&
             hasValidReleaseVersion &&
+            totalChanges === 0 &&
             hasChangesSinceTag
           const releaseHelp = conflictsCount > 0
             ? "Resolve conflicts before releasing"
@@ -5401,11 +6283,13 @@
                   ? "No Git remote configured"
                   : !hasValidReleaseVersion
                     ? "Could not determine a valid SemVer version"
-                    : !hasChangesSinceTag
-                      ? `No changes since ${activeRepoInfo.latestTag}`
-                      : `Send release prompt for ${formatVersionLabel(currentReleaseVersion)} (SemVer, changelog, tag, release, update; no extra confirmation)`
+                    : totalChanges > 0
+                      ? "Commit or stash local changes before releasing"
+                      : !hasChangesSinceTag
+                        ? `No changes since ${activeRepoInfo.latestTag}`
+                        : `Release the next version (current ${formatVersionLabel(currentReleaseVersion)}): update version/changelog, commit, tag, push, and publish GitHub Release`
           const pushLabel = isSendingPush
-            ? "Sending…"
+            ? "Pushing…"
             : aheadCount > 0
               ? `Push ${aheadCount}`
               : "Push"
@@ -5420,23 +6304,23 @@
                   : commitChangesCount > 0
                     ? hasUpstream
                       ? pushRemoteName === upstreamRemote
-                        ? `Send commit & push prompt to session (${statusState.upstream})`
-                        : `Send commit & push prompt to session (${pushRemoteName}/${statusState.branch})`
-                      : `Send commit & push prompt to session (set upstream ${pushRemoteName}/${statusState.branch})`
+                        ? `Commit changes then push to ${statusState.upstream}`
+                        : `Commit changes then push to ${pushRemoteName}/${statusState.branch}`
+                      : `Commit changes then push and set upstream ${pushRemoteName}/${statusState.branch}`
                     : upToDate
                       ? "Already up to date with upstream"
                       : hasUpstream
                         ? pushRemoteName === upstreamRemote
-                          ? `Send push prompt to session (${statusState.upstream})`
-                          : `Send push prompt to session (${pushRemoteName})`
-                        : `Send push prompt to session (set upstream ${pushRemoteName}/${statusState.branch})`
+                          ? `Push to ${statusState.upstream}`
+                          : `Push to ${pushRemoteName}`
+                        : `Push and set upstream ${pushRemoteName}/${statusState.branch}`
           const commitHelp = conflictsCount > 0
             ? "Resolve conflicts before committing"
             : commitChangesCount === 0
               ? "No changes to commit"
               : stagedCount > 0
-                ? `Send commit prompt for ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"}`
-                : `Send commit prompt for ${commitChangesCount} ${commitChangesCount === 1 ? "change" : "changes"}`
+                ? `Commit ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"} (auto-generated message)`
+                : `Commit ${commitChangesCount} tracked ${commitChangesCount === 1 ? "change" : "changes"} (auto-generated message)`
           const lastCommitPushed = Boolean(statusState.lastCommitPushed)
           const hasParentCommit = statusState.hasParentCommit !== false
           const canUndoCommit = !busy &&
@@ -5480,7 +6364,7 @@
                 ui.spacer({ grow: 1 }),
                 ui.button({
                   key: "commit-submit",
-                  text: isSendingCommit ? "Sending…" : "Commit",
+                  text: isSendingCommit ? "Committing…" : "Commit",
                   icon: "check",
                   size: "small",
                   variant: "neutral",
@@ -5500,6 +6384,17 @@
                   onPress: view.Handler(services.undoLastCommit),
                 }),
                 ui.button({
+                  key: "git-rollback-changes",
+                  text: isRollingBack ? "Rolling back…" : "Rollback",
+                  icon: "arrow-undo-down",
+                  size: "small",
+                  variant: "ghost",
+                  loading: isRollingBack,
+                  disabled: !canRollbackChanges,
+                  help: rollbackChangesHelp,
+                  onPress: view.Handler(services.rollbackLocalChanges),
+                }),
+                ui.button({
                   key: "git-push",
                   text: pushLabel,
                   icon: "arrow-up",
@@ -5514,7 +6409,7 @@
                   ? [
                       ui.button({
                         key: "plugin-release",
-                        text: isSendingRelease ? "Sending…" : "Release",
+                        text: isSendingRelease ? "Releasing…" : "Release",
                         icon: "cloud-upload",
                         size: "small",
                         variant: "ghost",
@@ -6334,7 +7229,7 @@
               size: "small",
               variant: "ghost",
               disabled: busy,
-              help: `Place a merge prompt for "${branch}" → "${MAIN_BRANCH}" in the composer`,
+              help: `Switch to "${MAIN_BRANCH}" and merge "${branch}" into it (with confirmation); not pushed`,
               onPress: view.Handler(services.mergeToMaster),
             }),
             ui.button({
@@ -7009,13 +7904,13 @@
           return ui.col({ key: "git-init-prompt", gap: 4, px: 10, pb: 10 }, [
             ui.button({
               key: "git-init",
-              text: isSendingInit ? "Sending…" : "Git init",
+              text: isSendingInit ? "Initializing…" : "Git init",
               icon: "plus",
               size: "small",
               variant: "neutral",
               loading: isSendingInit,
               disabled: busy,
-              help: "Send a git init prompt to the active session",
+              help: "Initialize a Git repository in this workspace",
               onPress: view.Handler(services.initRepository),
             }),
             ...(store.gitAction?.error
@@ -8072,16 +8967,12 @@
         const Composer = ctx.GetService("Composer")
         let Workspace = null
         let App = null
-        let Server = null
         let Dialog = null
         try {
           Workspace = ctx.GetService("Workspace")
         } catch {}
         try {
           App = ctx.GetService("App")
-        } catch {}
-        try {
-          Server = ctx.GetService("Server")
         } catch {}
         try {
           Dialog = ctx.GetService("Dialog")
@@ -8155,7 +9046,6 @@
           Workspace,
           Composer,
           Sessions,
-          Server,
           Layout,
           Dialog,
           branchInput,

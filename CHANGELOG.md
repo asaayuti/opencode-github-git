@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Auto-generated commit messages for **Commit** and **Push** based on the changed files (`docs`, `test`, `ci`, `feat` for new code files, otherwise `chore`).
+- **Rollback** button in **Status**: after destructive confirmation, runs `git reset --hard HEAD` and `git clean -fd` to discard all staged, unstaged, untracked, and conflicted local changes while keeping ignored files; disabled when there are no commits or no local changes.
+
+### Changed
+- **Commit** and **Push** now run directly with the auto-generated commit message and no commit-message dialog. **Commit**, **Push**, **Git init**, **Release**, and **Merge to master** run directly instead of placing or sending prompts. Release suggests a SemVer bump from conventional commits (or uses a manifest version already ahead of the latest tag), confirms the version in a dialog, updates `plugin.toml`/`package.json`/`CHANGELOG.md`, commits `chore(release): vX.Y.Z` when needed, creates an annotated tag, pushes branch/tag, and publishes a GitHub Release via `gh` when a GitHub remote is configured. **Merge to master** confirms, checks for a clean working tree, switches to `master`, and runs `git merge --no-edit <branch>` directly (conflicts are left for manual resolution; nothing is pushed).
+- Plugin capabilities changed from `process` + `server-write` to `process` + `workspace-write`.
+
 ## [1.12.0] - 2026-12-26
 
 ### Added

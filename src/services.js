@@ -2,6 +2,7 @@ const { createCoreServices } = require("./services/core")
 const { createGithubSearchServices } = require("./services/github-search")
 const { createStatusServices } = require("./services/status")
 const { createGitActionServices } = require("./services/git-actions")
+const { createGitReleaseServices } = require("./services/git-release")
 const { createGitLogServices } = require("./services/git-log")
 const { createGithubActionServices } = require("./services/github-actions")
 const { createReleaseServices } = require("./services/releases")
@@ -45,6 +46,7 @@ function createDataServices(deps) {
   createGithubSearchServices(ctx, services),
   createStatusServices(ctx, services),
   createGitActionServices(ctx, services),
+  createGitReleaseServices(ctx, services),
   createGitLogServices(ctx, services),
   createGithubActionServices(ctx, services),
   createReleaseServices(ctx, services),
@@ -94,6 +96,7 @@ function createDataServices(deps) {
     unstageAll: services.unstageAll,
     discardEntry: services.discardEntry,
     discardAll: services.discardAll,
+    rollbackLocalChanges: services.rollbackLocalChanges,
     undoLastCommit: services.undoLastCommit,
     commitChanges: services.commitChanges,
     pushChanges: services.pushChanges,

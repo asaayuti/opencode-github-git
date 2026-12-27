@@ -6,7 +6,7 @@
 [![CI](https://github.com/asaayuti/opencode-github-git/actions/workflows/ci.yml/badge.svg)](https://github.com/asaayuti/opencode-github-git/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/asaayuti/opencode-github-git)](LICENSE)
 
-Plugin **OpenCode Desktop** untuk menjelajahi file repositori lokal, melihat riwayat commit Git (lokal & remote), mengelola branch (switch, create, delete) dan status workspace (pratinjau diff inline, stage/unstage, discard, serta prompt commit/push/release ke sesi OpenCode), serta menelusuri Issues, Pull Requests, GitHub Actions, dan Releases dalam satu panel.
+Plugin **OpenCode Desktop** untuk menjelajahi file repositori lokal, melihat riwayat commit Git (lokal & remote), mengelola branch (switch, create, delete) dan status workspace (pratinjau diff inline, stage/unstage, discard, serta aksi commit/push/release langsung), serta menelusuri Issues, Pull Requests, GitHub Actions, dan Releases dalam satu panel.
 
 ```bash
 opencode plugin add github:asaayuti/opencode-github-git
@@ -28,7 +28,7 @@ Halaman default saat panel pertama dibuka adalah **Git** dengan section aktif **
 - **Branch switcher**
   - Pemilih branch global di header panel tampil di semua tab dan mengganti branch aktif (`git switch`, atau membuat branch lokal *tracking* untuk branch remote).
   - Tombol **`New branch`** di sebelah pemilih branch (tampil saat branch sudah dimuat) membuka prompt nama branch lalu membuat branch baru dari HEAD dan langsung berpindah ke sana.
-  - Saat branch aktif bukan `master`, tombol **`Merge to master`** di sebelah pemilih branch menaruh prompt merge branch aktif ke composer (fallback ke draft baru bila belum ada sesi aktif) untuk dijalankan dengan Enter.
+  - Saat branch aktif bukan `master`, tombol **`Merge to master`** di sebelah pemilih branch menggabungkan branch aktif ke `master` setelah konfirmasi (`git switch master`, lalu `git merge --no-edit <branch>`). Membutuhkan working tree bersih, konflik dibiarkan untuk diselesaikan manual, dan tidak melakukan push.
   - Tombol **`Delete branch`** di sebelah pemilih branch menghapus branch aktif setelah konfirmasi dengan berpindah ke `master` (atau melepas HEAD ke `master` bila `master` sedang dicek-out di worktree lain) lalu menjalankan `git branch -d` (dengan konfirmasi kedua sebelum force delete branch yang belum ter-merge).
   - **Status**, **Log**, **Code** (termasuk file yang sedang dibuka), dan section **Branches** ikut me-refresh ke branch yang baru; error saat switch tampil di bawah header.
 - **Code**
@@ -46,9 +46,9 @@ Halaman default saat panel pertama dibuka adalah **Git** dengan section aktif **
 - **Status**
   - Membaca status repo dengan `git --no-optional-locks status --porcelain=v2 -z --branch`.
   - Mengelompokkan perubahan ke **`Conflicts`**, **`Staged`**, **`Changes`**, dan **`Untracked`**, dengan sub-tab filter (`All`, `Staged`, `Changes`, `Untracked`, `Conflicts`, dan `Stash`). Di filter **`All`**, klik header grup untuk mengecilkan atau membuka kembali section tersebut.
-  - Mendukung **Stage / Unstage** per file (plus **`Stage all`** / **`Discard all`** yang selalu tampil, dan **`Unstage all`** saat ada file staged), **Discard** per file (dengan dialog konfirmasi destruktif `Dialog.ConfirmAsync`, tanpa menyentuh file staged maupun konflik), serta tombol **`Commit`** / **`Undo last commit`** (`git reset --soft HEAD~1` dengan dialog konfirmasi dan peringatan jika commit sudah ada di remote; dinonaktifkan jika commit terakhir sudah di-push ke remote branch atau merupakan commit pertama; perubahan kembali ke Staged) / **`Push`** (menampilkan jumlah ahead bila > 0; remote tujuan tampil di tooltip dan dipilih dari `branch.<name>.pushRemote`, `remote.pushDefault`, upstream, remote fork terdeteksi, atau `origin`; jika ada perubahan staged atau tracked, prompt akan commit dulu—tanpa untracked kecuali sudah di-stage—lalu push) / **`Release`** (khusus repo plugin OpenCode yang memiliki `plugin.toml`) yang langsung mengirim prompt ke sesi OpenCode aktif dan menjalankannya otomatis (fallback ke draft composer bila belum ada sesi aktif). Prompt **`Release`** mengikuti alur app-versioning: menentukan kenaikan SemVer dari perubahan sejak tag terakhir, menangani `CHANGELOG.md`, dan memakai annotated tag. Menekan tombol dianggap persetujuan eksplisit, jadi agent langsung melanjutkan tanpa meminta konfirmasi lagi.
+  - Mendukung **Stage / Unstage** per file (plus **`Stage all`** / **`Discard all`** yang selalu tampil, dan **`Unstage all`** saat ada file staged), **Discard** per file (dengan dialog konfirmasi destruktif `Dialog.ConfirmAsync`, tanpa menyentuh file staged maupun konflik), **Undo last commit** (`git reset --soft HEAD~1` dengan dialog konfirmasi dan peringatan jika commit sudah ada di remote; dinonaktifkan jika commit terakhir sudah di-push ke remote branch atau merupakan commit pertama; perubahan kembali ke Staged), **`Rollback`** (konfirmasi destruktif untuk `git reset --hard HEAD` + `git clean -fd`; menghapus permanen semua perubahan lokal staged, unstaged, untracked, dan konflik tetapi mempertahankan file yang di-ignore; dinonaktifkan jika belum ada commit atau tidak ada perubahan lokal), **`Commit`** (membuat pesan commit otomatis dari file yang berubah, men-stage perubahan tracked saat belum ada yang staged—tanpa file untracked—lalu menjalankan `git commit` langsung tanpa dialog), **`Push`** (menampilkan jumlah ahead; menjalankan `git push` langsung ke remote tujuan dari `branch.<name>.pushRemote`, `remote.pushDefault`, upstream, remote fork terdeteksi, atau `origin`; jika ada perubahan staged atau tracked, commit dulu dengan pesan commit otomatis—tanpa untracked kecuali sudah di-stage—lalu push), serta **`Release`** (khusus repo plugin OpenCode yang memiliki `plugin.toml`; membutuhkan working tree bersih; menyarankan kenaikan SemVer dari commit konvensional sejak tag terakhir atau memakai versi manifest yang sudah disiapkan, mengonfirmasi versi lewat dialog, memperbarui `plugin.toml`/`package.json`/`CHANGELOG.md`, membuat commit `chore(release): vX.Y.Z` bila perlu, membuat annotated tag, push branch/tag, dan menerbitkan GitHub Release via `gh` bila remote GitHub tersedia). Tidak ada prompt yang dikirim ke sesi OpenCode aktif.
   - Klik baris file untuk membuka/menutup **pratinjau diff inline** (maksimal 200 baris, 400 karakter per baris; mendukung *rename*, *untracked*, konflik, deteksi file biner, dan catatan untuk direktori *untracked*).
-  - Jika workspace belum berupa repository Git, tampilan Git menampilkan tombol **`Git init`** yang mengirim prompt `git init` ke sesi aktif.
+  - Jika workspace belum berupa repository Git, tampilan Git menampilkan tombol **`Git init`** yang menjalankan `git init` langsung di workspace aktif.
   - Sub-tab **`Stash`** menampilkan hingga 50 stash lengkap dengan pratinjau diff inline (`git stash show -p --include-untracked`), **Save stash** (pesan opsional + toggle `+ Untracked`), **Apply**, **Pop**, dan **Drop** (dengan konfirmasi destruktif).
 - **Issues**
   - Memuat issues buatan `@me` lewat `gh search issues --author @me --archived=false` (hingga 1.000 hasil).
@@ -85,7 +85,7 @@ Halaman default saat panel pertama dibuka adalah **Git** dengan section aktif **
 
 - **OpenCode Desktop** dengan dukungan plugin GUI (`contract = "1.21"`).
 - **`git`** tersedia di `PATH` (untuk fitur **Code**, **Git Log**, dan **Status**).
-- **GitHub CLI (`gh`)** tersedia di `PATH` dan sudah login (`gh auth login`) untuk fitur **PR**, **Issues**, **Actions**, dan **Releases**.
+- **GitHub CLI (`gh`)** tersedia di `PATH` dan sudah login (`gh auth login`) untuk fitur **PR**, **Issues**, **Actions**, dan **Releases**, serta untuk menerbitkan GitHub Release dari tombol **Release**.
 - **Node.js** (hanya diperlukan bila membangun ulang `init.js` dari `src/`; tidak ada dependensi npm eksternal).
 
 ## Struktur File
@@ -101,9 +101,10 @@ opencode-github-git/
     ├── constants.js     # Konstanta, urutan section, metadata status, regex URL GitHub, dan konfigurasi watcher
     ├── utils.js         # Helper murni (warna label, parser URL repo GitHub, format tanggal & ringkasan sync)
     ├── parsers.js       # Klasifikasi path watcher serta parser git log, git status, dan diff preview
+    ├── release.js       # Helper murni kenaikan SemVer, bagian changelog, dan update manifest
     ├── watchers.js      # Watcher perubahan Git/workspace, debounce 300 ms, antrean hidden, dan cleanup
     ├── services.js      # Orchestrator yang merangkai modul service di bawah
-    ├── services/        # core, status, git-actions, git-log, github-search, github-actions, releases, branches, stash, code
+    ├── services/        # core, status, git-actions, git-release, git-log, github-search, github-actions, releases, branches, stash, code
     ├── render.js        # Orchestrator yang merangkai modul render di bawah
     ├── render/          # panel, status, git, prs-issues, actions, releases, branches, stash, code, about
     └── main.js          # Entry point plugin.defineWindow (registrasi store, service, watcher, panel, command)
@@ -185,18 +186,20 @@ File `init.js` hasil build ikut disertakan di repository, jadi Anda tidak perlu 
 
 ## Izin & Privasi
 
-Plugin ini mendeklarasikan `capabilities = ["process", "server-write"]` di `plugin.toml`:
+Plugin ini mendeklarasikan `capabilities = ["process", "workspace-write"]` di `plugin.toml`:
 
 - **`process`**: Menjalankan perintah lokal `git` dan GitHub CLI (`gh`) secara langsung (tanpa evaluasi shell dan tanpa mengunduh binary tambahan).
-- **`server-write`**: Hanya digunakan saat Anda menekan **`Commit`**, **`Push`**, atau **`Release`** di tab **Status** untuk mengirim prompt lewat `POST /api/session/{sessionID}/prompt` ke sesi OpenCode yang sedang aktif.
+- **`workspace-write`**: Hanya digunakan saat Anda menekan **`Release`** di tab **Status**, untuk memperbarui versi di `plugin.toml`/`package.json` serta memperbarui atau membuat `CHANGELOG.md` lewat `Workspace.WriteFileAsync`.
+- **Tanpa server-write**: Plugin tidak lagi mengirim prompt ke sesi OpenCode; Commit, Push, Git init, Release, dan Merge to master berjalan langsung.
 - **Tanpa server pihak ketiga**: Tidak ada telemetri, analitik, maupun panggilan HTTP eksternal — seluruh data GitHub diambil melalui `gh` CLI yang sudah terautentikasi di mesin Anda.
 - **Validasi tautan eksternal**: Seluruh tautan yang dibuka melalui `System.OpenExternal` diverifikasi dengan pola URL `https://github.com/...` sebelum dibuka.
 
 ## Batasan
 
-- **Discard** di **Status** hanya berlaku untuk perubahan *unstaged* dan file *untracked* (file *staged* harus di-unstage dulu dan konflik tidak dibuang otomatis).
+- **Discard** di **Status** hanya berlaku untuk perubahan *unstaged* dan file *untracked* (file *staged* harus di-unstage dulu dan konflik tidak dibuang otomatis). Gunakan **Rollback** di **Status** untuk menghapus semua perubahan lokal (staged, unstaged, untracked, dan konflik) kembali ke `HEAD` dengan konfirmasi destruktif; file yang di-ignore tetap dipertahankan.
 - Fitur **Actions** bersifat *read-only* (tidak mendukung *rerun*, *cancel*, atau log detail inline) dan dibatasi hingga 50 workflow run terbaru.
 - Fitur **Releases** bersifat *read-only* dan dibatasi hingga 50 rilis terbaru.
+- **Release** membutuhkan working tree bersih, remote yang tersedia, dan (untuk menerbitkan GitHub Release) remote GitHub serta `gh` yang sudah login; kenaikan SemVer dipilih dari pesan commit konvensional sejak tag terakhir dan proses berhenti jika tag tujuan sudah ada.
 - Jika workspace yang dibuka adalah subdirektori di dalam repo atau *worktree* yang folder `.git`-nya berada di luar root workspace, watcher `.git` mungkin dilewati dengan aman dan tombol **`Refresh`** manual tetap berfungsi.
 - Hasil **PR** dan **Issues** dibatasi hingga 1.000 item terbaru dari pencarian GitHub CLI, sedangkan **Git Log** dibatasi hingga 200 commit terbaru.
 
