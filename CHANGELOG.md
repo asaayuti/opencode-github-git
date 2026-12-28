@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Status** action buttons (**Discard all**, **Stage all**, **Unstage all**, **Commit**, **Undo last commit**, **Rollback**, **Push**, **Release**) now sit together in the commit action row below the message field and stay visible, disabled with a tooltip when unavailable; the **Conflicts** scope filter is always visible as well.
+- Panel header is split into two rows: the title, branch picker, and branch actions (New branch, Merge to master, Delete branch) on the first row; Open in, Refresh, and GitHub controls on the second row.
+- Header branch actions (**New branch**, **Merge to master**, **Delete branch**) stay visible and are disabled with a tooltip when unavailable instead of hiding.
 - **Commit** and **Push** now run directly with the typed commit message (no commit-message dialog), and require a non-empty message before committing. **Commit**, **Push**, **Git init**, **Release**, and **Merge to master** run directly instead of placing or sending prompts. Release suggests a SemVer bump from conventional commits (or uses a manifest version already ahead of the latest tag), confirms the version in a dialog, updates `plugin.toml`/`package.json`/`CHANGELOG.md`, commits `chore(release): vX.Y.Z` when needed, creates an annotated tag, pushes branch/tag, and publishes a GitHub Release via `gh` when a GitHub remote is configured. **Merge to master** confirms, checks for a clean working tree, switches to `master`, and runs `git merge --no-edit <branch>` directly (conflicts are left for manual resolution; nothing is pushed).
 - Plugin capabilities changed from `process` + `server-write` to `process` + `workspace-write`.
 

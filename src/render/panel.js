@@ -671,10 +671,12 @@ function createPanelRenderer(ctx, renderers) {
           ])
 
     return ui.col({ w: "full", h: "full", gap: 8, px: 12, py: 12 }, [
-      ui.row({ gap: 6, align: "center", wrap: true }, [
+      ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
         ui.text(headerTitle, { size: 20, weight: "semibold", noWrap: true }),
         renderBranchPicker(view),
         ...renderBranchHeaderActions(view),
+      ]),
+      ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
         ui.spacer({ grow: 1 }),
         ui.openInButton({
           key: "open-in-editor",

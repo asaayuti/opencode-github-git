@@ -27,9 +27,9 @@ Halaman default saat panel pertama dibuka adalah **Git** dengan section aktif **
 
 - **Branch switcher**
   - Pemilih branch global di header panel tampil di semua tab dan mengganti branch aktif (`git switch`, atau membuat branch lokal *tracking* untuk branch remote).
-  - Tombol **`New branch`** di sebelah pemilih branch (tampil saat branch sudah dimuat) membuka prompt nama branch lalu membuat branch baru dari HEAD dan langsung berpindah ke sana.
-  - Saat branch aktif bukan `master`, tombol **`Merge to master`** di sebelah pemilih branch menggabungkan branch aktif ke `master` setelah konfirmasi (`git switch master`, lalu `git merge --no-edit <branch>`). Membutuhkan working tree bersih, konflik dibiarkan untuk diselesaikan manual, dan tidak melakukan push.
-  - Tombol **`Delete branch`** di sebelah pemilih branch menghapus branch aktif setelah konfirmasi dengan berpindah ke `master` (atau melepas HEAD ke `master` bila `master` sedang dicek-out di worktree lain) lalu menjalankan `git branch -d` (dengan konfirmasi kedua sebelum force delete branch yang belum ter-merge).
+  - Tombol **`New branch`** di sebelah pemilih branch selalu tampil; tombol ini membuka prompt nama branch lalu membuat branch baru dari HEAD dan langsung berpindah ke sana. Nonaktif dengan tooltip sampai branch selesai dimuat dan repo memiliki commit.
+  - Tombol **`Merge to master`** di sebelah pemilih branch selalu tampil; saat branch aktif bukan `master`, tombol ini menggabungkan branch aktif ke `master` setelah konfirmasi (`git switch master`, lalu `git merge --no-edit <branch>`). Membutuhkan working tree bersih, konflik dibiarkan untuk diselesaikan manual, tidak melakukan push, dan nonaktif dengan tooltip saat sudah di `master`, detached, atau branch belum tersedia.
+  - Tombol **`Delete branch`** di sebelah pemilih branch selalu tampil; tombol ini menghapus branch aktif setelah konfirmasi dengan berpindah ke `master` (atau melepas HEAD ke `master` bila `master` sedang dicek-out di worktree lain) lalu menjalankan `git branch -d` (dengan konfirmasi kedua sebelum force delete branch yang belum ter-merge). Nonaktif dengan tooltip saat di `master`, detached HEAD, atau branch belum tersedia.
   - **Status**, **Log**, **Code** (termasuk file yang sedang dibuka), dan section **Branches** ikut me-refresh ke branch yang baru; error saat switch tampil di bawah header.
 - **Code**
   - Menjelajahi working tree repositori lokal dari root Git (file tracked ditambah file untracked yang tidak di-ignore, tanpa file terhapus dan `.git`).

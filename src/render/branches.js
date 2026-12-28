@@ -300,39 +300,71 @@ function createBranchRenderers(ctx) {
     return entries
   }
 
-  const activeBranch = () => {
-    const state = store.branchesState
-    if (state.status !== "ready" || state.detached) return ""
-    const name = String(state.currentBranch || "").trim()
-    return !name || name === MAIN_BRANCH ? "" : name
+  function branchesUnavailableHelp(state) {
+    if (state.status === "no-workspace") return "Open a workspace folder to manage branches"
+    if (state.status === "error") return "Could not load branches"
+    if (state.status !== "ready") return "Branches are still loading"
+    return ""
   }
 
   function renderBranchHeaderActions(view) {
     const state = store.branchesState
     const busy = Boolean(store.branchAction?.busy)
-    const actions = []
-    if (state.status === "ready" && !state.initial) {
-      actions.push(ui.button({
+    const ready = state.status === "ready"
+    const unavailableHelp = branchesUnavailableHelp(state)
+    const currentBranch = ready && !state.detached ? String(state.currentBranch || "").trim() : ""
+    const branch = currentBranch && currentBranch !== MAIN_BRANCH ? currentBranch : ""
+    const createHelp = busy
+      ? "Branch action in progress"
+      : !ready
+        ? unavailableHelp
+        : state.initial
+          ? "No commits yet — create a branch after the first commit"
+          : "Create a new branch from HEAD and switch to it"
+    const mergeHelp = busy
+      ? "Branch action in progress"
+      : !ready
+        ? unavailableHelp
+        : state.initial
+          ? "No commits yet — nothing to merge"
+          : state.detached
+            ? "Cannot merge from a detached HEAD"
+            : !currentBranch
+              ? "No active branch to merge"
+              : currentBranch === MAIN_BRANCH
+                ? `Already on "${MAIN_BRANCH}"`
+                : `Switch to "${MAIN_BRANCH}" and merge "${branch}" into it (with confirmation); not pushed`
+    const deleteHelp = busy
+      ? "Branch action in progress"
+      : !ready
+        ? unavailableHelp
+        : state.initial
+          ? "No commits yet — no branch to delete"
+          : state.detached
+            ? "Cannot delete a branch from a detached HEAD"
+            : !currentBranch
+              ? "No active branch to delete"
+              : currentBranch === MAIN_BRANCH
+                ? `Cannot delete the "${MAIN_BRANCH}" branch`
+                : `Switch to "${MAIN_BRANCH}" and delete active branch "${branch}" (with confirmation)`
+    return [
+      ui.button({
         key: "branch-create-header",
         text: "New branch",
         icon: "plus",
         size: "small",
         variant: "ghost",
-        disabled: busy,
-        help: "Create a new branch from HEAD and switch to it",
+        disabled: busy || !ready || Boolean(state.initial),
+        help: createHelp,
         onPress: view.Handler(services.promptCreateBranch),
-      }))
-    }
-    const branch = activeBranch()
-    if (!branch) return actions
-    actions.push(
+      }),
       ui.button({
         key: "branch-merge-master",
         text: "Merge to master",
         size: "small",
         variant: "ghost",
-        disabled: busy,
-        help: `Switch to "${MAIN_BRANCH}" and merge "${branch}" into it (with confirmation); not pushed`,
+        disabled: busy || !branch,
+        help: mergeHelp,
         onPress: view.Handler(services.mergeToMaster),
       }),
       ui.button({
@@ -341,12 +373,11 @@ function createBranchRenderers(ctx) {
         icon: "trash",
         size: "small",
         variant: "ghost",
-        disabled: busy,
-        help: `Switch to "${MAIN_BRANCH}" and delete active branch "${branch}" (with confirmation)`,
+        disabled: busy || !branch,
+        help: deleteHelp,
         onPress: view.Handler(services.deleteActiveBranch),
       }),
-    )
-    return actions
+    ]
   }
 
   return { renderBranchesSection, renderCreateBranchBar, renderBranchRows, renderBranchHeaderActions }

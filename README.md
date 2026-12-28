@@ -27,9 +27,9 @@ The default active page when the panel first opens is **Git**, with **Status** a
 
 - **Branch switcher**
   - Global branch picker in the panel header is visible on every tab and switches the active branch (`git switch`, creating a local tracking branch for remote branches).
-  - A **`New branch`** button next to the branch picker (visible whenever branches are loaded) opens a name prompt and creates a new branch from HEAD, switching to it.
-  - When the active branch is not `master`, a **`Merge to master`** button next to the branch picker merges the active branch into `master` after confirmation (`git switch master`, then `git merge --no-edit <branch>`). It requires a clean working tree, leaves conflicts for manual resolution, and does not push.
-  - A **`Delete branch`** button next to the branch picker deletes the active branch after confirmation by switching to `master` first (or detaching HEAD at `master` when `master` is checked out in another worktree) and running `git branch -d` (with a second confirmation before force deleting unmerged branches).
+  - A **`New branch`** button next to the branch picker is always visible; it opens a name prompt and creates a new branch from HEAD, switching to it. It is disabled with a tooltip until branches load and a commit exists.
+  - A **`Merge to master`** button next to the branch picker is always visible; when the active branch is not `master`, it merges the active branch into `master` after confirmation (`git switch master`, then `git merge --no-edit <branch>`). It requires a clean working tree, leaves conflicts for manual resolution, does not push, and is disabled with a tooltip when already on `master`, detached, or branches are unavailable.
+  - A **`Delete branch`** button next to the branch picker is always visible; it deletes the active branch after confirmation by switching to `master` first (or detaching HEAD at `master` when `master` is checked out in another worktree) and running `git branch -d` (with a second confirmation before force deleting unmerged branches). It is disabled with a tooltip on `master`, detached HEAD, or unavailable branches.
   - **Status**, **Log**, **Code** (including the currently open file), and the **Branches** section refresh to match the newly checked-out branch; switch errors appear below the header.
 - **Code**
   - Browses the local repository working tree from the Git root (tracked files plus untracked non-ignored files, excluding deleted files and `.git`).
