@@ -45,7 +45,7 @@ const {
 const { suggestCommitMessage } = require("../commit-message")
 
 function createGitActionServices(ctx, services) {
-  const { Workspace, Dialog, store, changed, resolveDirectory, runtime } = ctx
+  const { Workspace, Dialog, commitInput, store, changed, resolveDirectory, runtime } = ctx
   const runGit = (...args) => services.runGit(...args)
   const refreshStatus = (...args) => services.refreshStatus(...args)
   const refreshGit = (...args) => services.refreshGit(...args)
@@ -124,27 +124,7 @@ function createGitActionServices(ctx, services) {
     }
   }
 
-  async function commitTrackedChanges(dir, statusState, message) {
-    const stagedEntries = statusState.groups?.staged || []
-    const unstagedEntries = statusState.groups?.unstaged || []
-    if (stagedEntries.length === 0) {
-      if (unstagedEntries.length === 0) {
-        return { ok: false, error: "No changes to commit." }
-      }
-      const paths = []
-      for (const entry of unstagedEntries) {
-        if (entry.origPath) paths.push(entry.origPath)
-        if (entry.path) paths.push(entry.path)
-      }
-      const uniquePaths = [...new Set(paths.filter(Boolean))]
-      const addRes = await runGit(dir, ["add", "-u", "--", ...uniquePaths], 30)
-      if (!addRes.ok) {
-        return {
-          ok: false,
-          error: String(addRes.stderr || addRes.stdout || addRes.error || "git add failed.").trim().slice(0, 500),
-        }
-      }
-    }
+  async function commitStagedChanges(dir, message) {
     const commitRes = await runGit(dir, ["commit", "-m", message], 60)
     if (!commitRes.ok) {
       return {
@@ -153,6 +133,30 @@ function createGitActionServices(ctx, services) {
       }
     }
     return { ok: true }
+  }
+
+  function currentCommitMessage() {
+    return String(commitInput?.Text?.() || "").trim()
+  }
+
+  function fillCommitMessage() {
+    if (store.gitAction?.busy) return
+    const statusState = store.statusState
+    if (!statusState || statusState.status !== "ready") return
+    if ((statusState.groups?.conflicts?.length || 0) > 0) {
+      store.gitAction = { busy: false, kind: null, error: "Resolve conflicts before generating a commit message.", message: null }
+      changed.Fire()
+      return
+    }
+    const message = suggestCommitMessage(statusState)
+    if (!message) {
+      store.gitAction = { busy: false, kind: null, error: "No staged changes to summarize.", message: null }
+      changed.Fire()
+      return
+    }
+    store.gitAction = { busy: false, kind: null, error: null, message: null }
+    commitInput?.SetText?.(message)
+    changed.Fire()
   }
 
   function commitChanges() {
@@ -170,14 +174,19 @@ function createGitActionServices(ctx, services) {
       return
     }
     const trackedChanges = stagedEntries.length + unstagedEntries.length
-    if (trackedChanges === 0) {
-      store.gitAction = { busy: false, kind: null, error: "No changes to commit.", message: null }
+    if (stagedEntries.length === 0) {
+      store.gitAction = {
+        busy: false,
+        kind: null,
+        error: trackedChanges > 0 ? "No staged changes to commit. Stage files before committing." : "No staged changes to commit.",
+        message: null,
+      }
       changed.Fire()
       return
     }
-    const autoMessage = suggestCommitMessage(statusState)
-    if (!autoMessage) {
-      store.gitAction = { busy: false, kind: null, error: "Could not generate a commit message.", message: null }
+    const commitMessage = currentCommitMessage()
+    if (!commitMessage) {
+      store.gitAction = { busy: false, kind: null, error: "Enter a commit message or click Generate message.", message: null }
       changed.Fire()
       return
     }
@@ -186,14 +195,15 @@ function createGitActionServices(ctx, services) {
     changed.Fire()
     task.spawn(async () => {
       try {
-        const res = await commitTrackedChanges(dir, statusState, autoMessage)
+        const res = await commitStagedChanges(dir, commitMessage)
         if (store.activeDir !== actionDir) return
         if (!res.ok) {
           store.gitAction = { busy: false, kind: null, error: res.error, message: null }
           changed.Fire()
           return
         }
-        store.gitAction = { busy: false, kind: null, error: null, message: `Committed: ${autoMessage}` }
+        commitInput?.SetText?.("")
+        store.gitAction = { busy: false, kind: null, error: null, message: `Committed: ${commitMessage}` }
         refreshStatus(actionDir, { silent: true })
         if (store.branchesState.status !== "idle") refreshBranches(actionDir, { silent: true })
         if (store.gitState.status !== "idle") refreshGit(actionDir, { silent: true })
@@ -241,10 +251,10 @@ function createGitActionServices(ctx, services) {
       changed.Fire()
       return
     }
-    const trackedChanges = stagedEntries.length + unstagedEntries.length
-    const autoMessage = trackedChanges > 0 ? suggestCommitMessage(statusState) : ""
-    if (trackedChanges > 0 && !autoMessage) {
-      store.gitAction = { busy: false, kind: null, error: "Could not generate a commit message.", message: null }
+    const hasStagedChanges = stagedEntries.length > 0
+    const commitMessage = hasStagedChanges ? currentCommitMessage() : ""
+    if (hasStagedChanges && !commitMessage) {
+      store.gitAction = { busy: false, kind: null, error: "Enter a commit message before committing and pushing staged changes.", message: null }
       changed.Fire()
       return
     }
@@ -255,20 +265,21 @@ function createGitActionServices(ctx, services) {
       busy: true,
       kind: "push",
       error: null,
-      message: trackedChanges > 0 ? "Committing and pushing…" : "Pushing…",
+      message: hasStagedChanges ? "Committing and pushing…" : "Pushing…",
     }
     changed.Fire()
     task.spawn(async () => {
       try {
         let committed = false
-        if (trackedChanges > 0) {
-          const commitRes = await commitTrackedChanges(dir, statusState, autoMessage)
+        if (hasStagedChanges) {
+          const commitRes = await commitStagedChanges(dir, commitMessage)
           if (store.activeDir !== actionDir) return
           if (!commitRes.ok) {
             store.gitAction = { busy: false, kind: null, error: commitRes.error, message: null }
             changed.Fire()
             return
           }
+          commitInput?.SetText?.("")
           committed = true
         }
         const pushArgs = ["push", ...(settingUpstream ? ["-u"] : []), pushRemoteName, branch]
@@ -527,6 +538,7 @@ function createGitActionServices(ctx, services) {
           changed.Fire()
           return
         }
+        commitInput?.SetText?.("")
         store.gitAction = { busy: false, kind: null, error: null, message: "Rolled back local changes to HEAD." }
         refreshAfterLocalRollback(actionDir)
         changed.Fire()
@@ -617,7 +629,7 @@ function createGitActionServices(ctx, services) {
     })
   }
 
-  return { runGitAction, stageEntry, unstageEntry, stageAll, unstageAll, commitChanges, pushChanges, discardEntry, discardAll, rollbackLocalChanges, undoLastCommit, initRepository }
+  return { runGitAction, stageEntry, unstageEntry, stageAll, unstageAll, commitChanges, pushChanges, fillCommitMessage, discardEntry, discardAll, rollbackLocalChanges, undoLastCommit, initRepository }
 }
 
 module.exports = {

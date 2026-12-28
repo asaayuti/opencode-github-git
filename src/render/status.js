@@ -51,6 +51,7 @@ const {
   resolvePushRemoteName,
 } = require("../utils")
 const { classifyDiffLine } = require("../parsers")
+const { suggestCommitMessage } = require("../commit-message")
 
 function shortenDisplayPath(rawPath, maxLength = 58) {
   const value = String(rawPath || "")
@@ -67,7 +68,7 @@ function shortenDisplayPath(rawPath, maxLength = 58) {
 }
 
 function createStatusRenderers(ctx) {
-  const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+  const { ui, System, search, branchInput, stashInput, commitInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
 
   function renderDiffPreview(entry) {
     const diffState = store.diffState
@@ -205,8 +206,13 @@ function createStatusRenderers(ctx) {
     const conflictsCount = statusState.groups?.conflicts?.length || 0
     const totalChanges = stagedCount + unstagedCount + untrackedCount
     const localChangesCount = totalChanges + conflictsCount
-    const commitChangesCount = stagedCount + unstagedCount
-    const canCommit = !busy && conflictsCount === 0 && commitChangesCount > 0
+    const commitMessage = String(commitInput?.Text?.() || "").trim()
+    const suggestedMessage = suggestCommitMessage(statusState)
+    const displayCommitMessage = commitMessage || suggestedMessage
+    const commitMessagePreview = displayCommitMessage.length > 80
+      ? `${displayCommitMessage.slice(0, 77)}…`
+      : displayCommitMessage
+    const canCommit = !busy && conflictsCount === 0 && stagedCount > 0 && Boolean(commitMessage)
     const canRollbackChanges = !busy && !statusState.initial && localChangesCount > 0
     const rollbackChangesHelp = statusState.initial
       ? "No commits yet — nothing to roll back to"
@@ -227,7 +233,8 @@ function createStatusRenderers(ctx) {
       Boolean(statusState.branch) &&
       Boolean(pushRemoteName) &&
       conflictsCount === 0 &&
-      (!upToDate || commitChangesCount > 0)
+      (!upToDate || stagedCount > 0) &&
+      (stagedCount === 0 || Boolean(commitMessage))
     const showRelease = Boolean(activeRepoInfo?.hasPluginToml)
     const currentReleaseVersion = showRelease
       ? (activeRepoInfo.pluginVersion || activeRepoInfo.projectVersion)
@@ -246,21 +253,23 @@ function createStatusRenderers(ctx) {
       hasValidReleaseVersion &&
       totalChanges === 0 &&
       hasChangesSinceTag
-    const releaseHelp = conflictsCount > 0
-      ? "Resolve conflicts before releasing"
-      : statusState.initial
-        ? "No commits yet"
-        : statusState.detached || !statusState.branch
-          ? "Cannot release from a detached HEAD"
-          : !statusState.remoteName
-            ? "No Git remote configured"
-            : !hasValidReleaseVersion
-              ? "Could not determine a valid SemVer version"
-              : totalChanges > 0
-                ? "Commit or stash local changes before releasing"
-                : !hasChangesSinceTag
-                  ? `No changes since ${activeRepoInfo.latestTag}`
-                  : `Release the next version (current ${formatVersionLabel(currentReleaseVersion)}): update version/changelog, commit, tag, push, and publish GitHub Release`
+    const releaseHelp = !showRelease
+      ? "Release is only available in OpenCode plugin repositories with plugin.toml"
+      : conflictsCount > 0
+        ? "Resolve conflicts before releasing"
+        : statusState.initial
+          ? "No commits yet"
+          : statusState.detached || !statusState.branch
+            ? "Cannot release from a detached HEAD"
+            : !statusState.remoteName
+              ? "No Git remote configured"
+              : !hasValidReleaseVersion
+                ? "Could not determine a valid SemVer version"
+                : totalChanges > 0
+                  ? "Commit or stash local changes before releasing"
+                  : !hasChangesSinceTag
+                    ? `No changes since ${activeRepoInfo.latestTag}`
+                    : `Release the next version (current ${formatVersionLabel(currentReleaseVersion)}): update version/changelog, commit, tag, push, and publish GitHub Release`
     const pushLabel = isSendingPush
       ? "Pushing…"
       : aheadCount > 0
@@ -274,26 +283,36 @@ function createStatusRenderers(ctx) {
           ? "Cannot push from a detached HEAD"
           : !pushRemoteName
             ? "No Git remote configured"
-            : commitChangesCount > 0
-              ? hasUpstream
-                ? pushRemoteName === upstreamRemote
-                  ? `Commit changes then push to ${statusState.upstream}`
-                  : `Commit changes then push to ${pushRemoteName}/${statusState.branch}`
-                : `Commit changes then push and set upstream ${pushRemoteName}/${statusState.branch}`
-              : upToDate
-                ? "Already up to date with upstream"
-                : hasUpstream
+            : stagedCount > 0 && !commitMessage
+              ? "Enter a commit message before committing and pushing staged changes"
+              : stagedCount > 0
+                ? hasUpstream
                   ? pushRemoteName === upstreamRemote
-                    ? `Push to ${statusState.upstream}`
-                    : `Push to ${pushRemoteName}`
-                  : `Push and set upstream ${pushRemoteName}/${statusState.branch}`
+                    ? `Commit ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"} then push to ${statusState.upstream}`
+                    : `Commit ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"} then push to ${pushRemoteName}/${statusState.branch}`
+                  : `Commit ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"} then push and set upstream ${pushRemoteName}/${statusState.branch}`
+                : upToDate
+                  ? "Already up to date with upstream"
+                  : hasUpstream
+                    ? pushRemoteName === upstreamRemote
+                      ? `Push to ${statusState.upstream}`
+                      : `Push to ${pushRemoteName}`
+                    : `Push and set upstream ${pushRemoteName}/${statusState.branch}`
+    const canGenerateMessage = !busy && conflictsCount === 0 && Boolean(suggestedMessage)
+    const generateMessageHelp = conflictsCount > 0
+      ? "Resolve conflicts before generating a commit message"
+      : !suggestedMessage
+        ? "No staged changes to summarize"
+        : commitMessage
+          ? `Replace the current input with generated message: ${commitMessagePreview}`
+          : `Insert generated message: ${commitMessagePreview}`
     const commitHelp = conflictsCount > 0
       ? "Resolve conflicts before committing"
-      : commitChangesCount === 0
-        ? "No changes to commit"
-        : stagedCount > 0
-          ? `Commit ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"} (auto-generated message)`
-          : `Commit ${commitChangesCount} tracked ${commitChangesCount === 1 ? "change" : "changes"} (auto-generated message)`
+      : stagedCount === 0
+        ? (unstagedCount + untrackedCount > 0 ? "Stage changes before committing" : "No staged changes to commit")
+        : !commitMessage
+          ? "Enter a commit message or click Generate message"
+          : `Commit ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"} with message: ${commitMessagePreview}`
     const lastCommitPushed = Boolean(statusState.lastCommitPushed)
     const hasParentCommit = statusState.hasParentCommit !== false
     const canUndoCommit = !busy &&
@@ -321,6 +340,8 @@ function createStatusRenderers(ctx) {
             : aheadCount > 0
               ? `${aheadCount} ahead`
               : "Ready"
+    const discardableCount = unstagedCount + untrackedCount
+    const stageableCount = discardableCount + conflictsCount
     return [
       ui.col({
         key: "status-commit-box",
@@ -332,9 +353,69 @@ function createStatusRenderers(ctx) {
         border: "border-weak",
         borderSides: [1, 0, 0, 0],
       }, [
+        ui.row({ key: "commit-message-row", w: "full", gap: 6, align: "center", wrap: true }, [
+          ui.field({
+            key: "commit-message",
+            editor: commitInput,
+            w: "full",
+            grow: 1,
+            minW: 160,
+            label: "Commit message",
+            placeholder: suggestedMessage
+              ? `Type a commit message, or generate: ${suggestedMessage}`
+              : "Type a commit message",
+            icon: "check",
+            onSubmit: view.Handler(() => services.commitChanges()),
+          }),
+          ui.button({
+            key: "commit-message-generate",
+            text: "Generate message",
+            size: "small",
+            variant: "ghost",
+            disabled: !canGenerateMessage,
+            help: generateMessageHelp,
+            onPress: view.Handler(services.fillCommitMessage),
+          }),
+        ]),
         ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
           ui.text(summaryText, { size: 11, color: "text-weak", tabular: true }),
           ui.spacer({ grow: 1 }),
+          ui.button({
+            key: "status-discard-all",
+            text: "Discard all",
+            icon: "arrow-undo-down",
+            size: "small",
+            variant: "ghost",
+            disabled: busy || discardableCount === 0,
+            help: discardableCount > 0
+              ? "Discard all unstaged and untracked changes (with confirmation)"
+              : "No unstaged or untracked changes to discard",
+            onPress: view.Handler(services.discardAll),
+          }),
+          ui.button({
+            key: "status-stage-all",
+            text: "Stage all",
+            icon: "plus",
+            size: "small",
+            variant: "ghost",
+            disabled: busy || stageableCount === 0,
+            help: stageableCount > 0
+              ? "Stage all changes (git add -A)"
+              : "No changes to stage",
+            onPress: view.Handler(services.stageAll),
+          }),
+          ui.button({
+            key: "status-unstage-all",
+            text: "Unstage all",
+            icon: "minus",
+            size: "small",
+            variant: "ghost",
+            disabled: busy || stagedCount === 0,
+            help: stagedCount > 0
+              ? "Unstage all staged changes"
+              : "No staged changes to unstage",
+            onPress: view.Handler(services.unstageAll),
+          }),
           ui.button({
             key: "commit-submit",
             text: isSendingCommit ? "Committing…" : "Commit",
@@ -378,21 +459,17 @@ function createStatusRenderers(ctx) {
             help: pushHelp,
             onPress: view.Handler(services.pushChanges),
           }),
-          ...(showRelease
-            ? [
-                ui.button({
-                  key: "plugin-release",
-                  text: isSendingRelease ? "Releasing…" : "Release",
-                  icon: "cloud-upload",
-                  size: "small",
-                  variant: "ghost",
-                  loading: isSendingRelease,
-                  disabled: !canRelease,
-                  help: releaseHelp,
-                  onPress: view.Handler(services.releasePlugin),
-                }),
-              ]
-            : []),
+          ui.button({
+            key: "plugin-release",
+            text: isSendingRelease ? "Releasing…" : "Release",
+            icon: "cloud-upload",
+            size: "small",
+            variant: "ghost",
+            loading: isSendingRelease,
+            disabled: !canRelease,
+            help: releaseHelp,
+            onPress: view.Handler(services.releasePlugin),
+          }),
         ]),
         ...(store.gitAction?.error
           ? [ui.text(store.gitAction.error, { key: "git-action-error", size: 11, color: "#f85149", wrap: true })]

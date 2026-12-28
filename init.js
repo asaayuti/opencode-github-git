@@ -1940,9 +1940,7 @@
 
       function suggestCommitMessage(statusState) {
         const groups = statusState?.groups || {}
-        const staged = Array.isArray(groups.staged) ? groups.staged : []
-        const unstaged = Array.isArray(groups.unstaged) ? groups.unstaged : []
-        const entries = staged.length > 0 ? staged : unstaged
+        const entries = Array.isArray(groups.staged) ? groups.staged : []
         if (entries.length === 0) return ""
         const paths = entries.map((entry) => String(entry.path || "")).filter(Boolean)
         const allAdded = entries.every((entry) => actionForEntry(entry) === "add")
@@ -2006,7 +2004,7 @@
       const { suggestCommitMessage } = __require("src/commit-message.js")
 
       function createGitActionServices(ctx, services) {
-        const { Workspace, Dialog, store, changed, resolveDirectory, runtime } = ctx
+        const { Workspace, Dialog, commitInput, store, changed, resolveDirectory, runtime } = ctx
         const runGit = (...args) => services.runGit(...args)
         const refreshStatus = (...args) => services.refreshStatus(...args)
         const refreshGit = (...args) => services.refreshGit(...args)
@@ -2085,27 +2083,7 @@
           }
         }
 
-        async function commitTrackedChanges(dir, statusState, message) {
-          const stagedEntries = statusState.groups?.staged || []
-          const unstagedEntries = statusState.groups?.unstaged || []
-          if (stagedEntries.length === 0) {
-            if (unstagedEntries.length === 0) {
-              return { ok: false, error: "No changes to commit." }
-            }
-            const paths = []
-            for (const entry of unstagedEntries) {
-              if (entry.origPath) paths.push(entry.origPath)
-              if (entry.path) paths.push(entry.path)
-            }
-            const uniquePaths = [...new Set(paths.filter(Boolean))]
-            const addRes = await runGit(dir, ["add", "-u", "--", ...uniquePaths], 30)
-            if (!addRes.ok) {
-              return {
-                ok: false,
-                error: String(addRes.stderr || addRes.stdout || addRes.error || "git add failed.").trim().slice(0, 500),
-              }
-            }
-          }
+        async function commitStagedChanges(dir, message) {
           const commitRes = await runGit(dir, ["commit", "-m", message], 60)
           if (!commitRes.ok) {
             return {
@@ -2114,6 +2092,30 @@
             }
           }
           return { ok: true }
+        }
+
+        function currentCommitMessage() {
+          return String(commitInput?.Text?.() || "").trim()
+        }
+
+        function fillCommitMessage() {
+          if (store.gitAction?.busy) return
+          const statusState = store.statusState
+          if (!statusState || statusState.status !== "ready") return
+          if ((statusState.groups?.conflicts?.length || 0) > 0) {
+            store.gitAction = { busy: false, kind: null, error: "Resolve conflicts before generating a commit message.", message: null }
+            changed.Fire()
+            return
+          }
+          const message = suggestCommitMessage(statusState)
+          if (!message) {
+            store.gitAction = { busy: false, kind: null, error: "No staged changes to summarize.", message: null }
+            changed.Fire()
+            return
+          }
+          store.gitAction = { busy: false, kind: null, error: null, message: null }
+          commitInput?.SetText?.(message)
+          changed.Fire()
         }
 
         function commitChanges() {
@@ -2131,14 +2133,19 @@
             return
           }
           const trackedChanges = stagedEntries.length + unstagedEntries.length
-          if (trackedChanges === 0) {
-            store.gitAction = { busy: false, kind: null, error: "No changes to commit.", message: null }
+          if (stagedEntries.length === 0) {
+            store.gitAction = {
+              busy: false,
+              kind: null,
+              error: trackedChanges > 0 ? "No staged changes to commit. Stage files before committing." : "No staged changes to commit.",
+              message: null,
+            }
             changed.Fire()
             return
           }
-          const autoMessage = suggestCommitMessage(statusState)
-          if (!autoMessage) {
-            store.gitAction = { busy: false, kind: null, error: "Could not generate a commit message.", message: null }
+          const commitMessage = currentCommitMessage()
+          if (!commitMessage) {
+            store.gitAction = { busy: false, kind: null, error: "Enter a commit message or click Generate message.", message: null }
             changed.Fire()
             return
           }
@@ -2147,14 +2154,15 @@
           changed.Fire()
           task.spawn(async () => {
             try {
-              const res = await commitTrackedChanges(dir, statusState, autoMessage)
+              const res = await commitStagedChanges(dir, commitMessage)
               if (store.activeDir !== actionDir) return
               if (!res.ok) {
                 store.gitAction = { busy: false, kind: null, error: res.error, message: null }
                 changed.Fire()
                 return
               }
-              store.gitAction = { busy: false, kind: null, error: null, message: `Committed: ${autoMessage}` }
+              commitInput?.SetText?.("")
+              store.gitAction = { busy: false, kind: null, error: null, message: `Committed: ${commitMessage}` }
               refreshStatus(actionDir, { silent: true })
               if (store.branchesState.status !== "idle") refreshBranches(actionDir, { silent: true })
               if (store.gitState.status !== "idle") refreshGit(actionDir, { silent: true })
@@ -2202,10 +2210,10 @@
             changed.Fire()
             return
           }
-          const trackedChanges = stagedEntries.length + unstagedEntries.length
-          const autoMessage = trackedChanges > 0 ? suggestCommitMessage(statusState) : ""
-          if (trackedChanges > 0 && !autoMessage) {
-            store.gitAction = { busy: false, kind: null, error: "Could not generate a commit message.", message: null }
+          const hasStagedChanges = stagedEntries.length > 0
+          const commitMessage = hasStagedChanges ? currentCommitMessage() : ""
+          if (hasStagedChanges && !commitMessage) {
+            store.gitAction = { busy: false, kind: null, error: "Enter a commit message before committing and pushing staged changes.", message: null }
             changed.Fire()
             return
           }
@@ -2216,20 +2224,21 @@
             busy: true,
             kind: "push",
             error: null,
-            message: trackedChanges > 0 ? "Committing and pushing…" : "Pushing…",
+            message: hasStagedChanges ? "Committing and pushing…" : "Pushing…",
           }
           changed.Fire()
           task.spawn(async () => {
             try {
               let committed = false
-              if (trackedChanges > 0) {
-                const commitRes = await commitTrackedChanges(dir, statusState, autoMessage)
+              if (hasStagedChanges) {
+                const commitRes = await commitStagedChanges(dir, commitMessage)
                 if (store.activeDir !== actionDir) return
                 if (!commitRes.ok) {
                   store.gitAction = { busy: false, kind: null, error: commitRes.error, message: null }
                   changed.Fire()
                   return
                 }
+                commitInput?.SetText?.("")
                 committed = true
               }
               const pushArgs = ["push", ...(settingUpstream ? ["-u"] : []), pushRemoteName, branch]
@@ -2488,6 +2497,7 @@
                 changed.Fire()
                 return
               }
+              commitInput?.SetText?.("")
               store.gitAction = { busy: false, kind: null, error: null, message: "Rolled back local changes to HEAD." }
               refreshAfterLocalRollback(actionDir)
               changed.Fire()
@@ -2578,7 +2588,7 @@
           })
         }
 
-        return { runGitAction, stageEntry, unstageEntry, stageAll, unstageAll, commitChanges, pushChanges, discardEntry, discardAll, rollbackLocalChanges, undoLastCommit, initRepository }
+        return { runGitAction, stageEntry, unstageEntry, stageAll, unstageAll, commitChanges, pushChanges, fillCommitMessage, discardEntry, discardAll, rollbackLocalChanges, undoLastCommit, initRepository }
       }
 
       module.exports = {
@@ -5406,6 +5416,7 @@
           undoLastCommit: services.undoLastCommit,
           commitChanges: services.commitChanges,
           pushChanges: services.pushChanges,
+          fillCommitMessage: services.fillCommitMessage,
           initRepository: services.initRepository,
           releasePlugin: services.releasePlugin,
         }
@@ -6078,6 +6089,7 @@
         resolvePushRemoteName,
       } = __require("src/utils.js")
       const { classifyDiffLine } = __require("src/parsers.js")
+      const { suggestCommitMessage } = __require("src/commit-message.js")
 
       function shortenDisplayPath(rawPath, maxLength = 58) {
         const value = String(rawPath || "")
@@ -6094,7 +6106,7 @@
       }
 
       function createStatusRenderers(ctx) {
-        const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+        const { ui, System, search, branchInput, stashInput, commitInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
 
         function renderDiffPreview(entry) {
           const diffState = store.diffState
@@ -6232,8 +6244,13 @@
           const conflictsCount = statusState.groups?.conflicts?.length || 0
           const totalChanges = stagedCount + unstagedCount + untrackedCount
           const localChangesCount = totalChanges + conflictsCount
-          const commitChangesCount = stagedCount + unstagedCount
-          const canCommit = !busy && conflictsCount === 0 && commitChangesCount > 0
+          const commitMessage = String(commitInput?.Text?.() || "").trim()
+          const suggestedMessage = suggestCommitMessage(statusState)
+          const displayCommitMessage = commitMessage || suggestedMessage
+          const commitMessagePreview = displayCommitMessage.length > 80
+            ? `${displayCommitMessage.slice(0, 77)}…`
+            : displayCommitMessage
+          const canCommit = !busy && conflictsCount === 0 && stagedCount > 0 && Boolean(commitMessage)
           const canRollbackChanges = !busy && !statusState.initial && localChangesCount > 0
           const rollbackChangesHelp = statusState.initial
             ? "No commits yet — nothing to roll back to"
@@ -6254,7 +6271,8 @@
             Boolean(statusState.branch) &&
             Boolean(pushRemoteName) &&
             conflictsCount === 0 &&
-            (!upToDate || commitChangesCount > 0)
+            (!upToDate || stagedCount > 0) &&
+            (stagedCount === 0 || Boolean(commitMessage))
           const showRelease = Boolean(activeRepoInfo?.hasPluginToml)
           const currentReleaseVersion = showRelease
             ? (activeRepoInfo.pluginVersion || activeRepoInfo.projectVersion)
@@ -6273,21 +6291,23 @@
             hasValidReleaseVersion &&
             totalChanges === 0 &&
             hasChangesSinceTag
-          const releaseHelp = conflictsCount > 0
-            ? "Resolve conflicts before releasing"
-            : statusState.initial
-              ? "No commits yet"
-              : statusState.detached || !statusState.branch
-                ? "Cannot release from a detached HEAD"
-                : !statusState.remoteName
-                  ? "No Git remote configured"
-                  : !hasValidReleaseVersion
-                    ? "Could not determine a valid SemVer version"
-                    : totalChanges > 0
-                      ? "Commit or stash local changes before releasing"
-                      : !hasChangesSinceTag
-                        ? `No changes since ${activeRepoInfo.latestTag}`
-                        : `Release the next version (current ${formatVersionLabel(currentReleaseVersion)}): update version/changelog, commit, tag, push, and publish GitHub Release`
+          const releaseHelp = !showRelease
+            ? "Release is only available in OpenCode plugin repositories with plugin.toml"
+            : conflictsCount > 0
+              ? "Resolve conflicts before releasing"
+              : statusState.initial
+                ? "No commits yet"
+                : statusState.detached || !statusState.branch
+                  ? "Cannot release from a detached HEAD"
+                  : !statusState.remoteName
+                    ? "No Git remote configured"
+                    : !hasValidReleaseVersion
+                      ? "Could not determine a valid SemVer version"
+                      : totalChanges > 0
+                        ? "Commit or stash local changes before releasing"
+                        : !hasChangesSinceTag
+                          ? `No changes since ${activeRepoInfo.latestTag}`
+                          : `Release the next version (current ${formatVersionLabel(currentReleaseVersion)}): update version/changelog, commit, tag, push, and publish GitHub Release`
           const pushLabel = isSendingPush
             ? "Pushing…"
             : aheadCount > 0
@@ -6301,26 +6321,36 @@
                 ? "Cannot push from a detached HEAD"
                 : !pushRemoteName
                   ? "No Git remote configured"
-                  : commitChangesCount > 0
-                    ? hasUpstream
-                      ? pushRemoteName === upstreamRemote
-                        ? `Commit changes then push to ${statusState.upstream}`
-                        : `Commit changes then push to ${pushRemoteName}/${statusState.branch}`
-                      : `Commit changes then push and set upstream ${pushRemoteName}/${statusState.branch}`
-                    : upToDate
-                      ? "Already up to date with upstream"
-                      : hasUpstream
+                  : stagedCount > 0 && !commitMessage
+                    ? "Enter a commit message before committing and pushing staged changes"
+                    : stagedCount > 0
+                      ? hasUpstream
                         ? pushRemoteName === upstreamRemote
-                          ? `Push to ${statusState.upstream}`
-                          : `Push to ${pushRemoteName}`
-                        : `Push and set upstream ${pushRemoteName}/${statusState.branch}`
+                          ? `Commit ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"} then push to ${statusState.upstream}`
+                          : `Commit ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"} then push to ${pushRemoteName}/${statusState.branch}`
+                        : `Commit ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"} then push and set upstream ${pushRemoteName}/${statusState.branch}`
+                      : upToDate
+                        ? "Already up to date with upstream"
+                        : hasUpstream
+                          ? pushRemoteName === upstreamRemote
+                            ? `Push to ${statusState.upstream}`
+                            : `Push to ${pushRemoteName}`
+                          : `Push and set upstream ${pushRemoteName}/${statusState.branch}`
+          const canGenerateMessage = !busy && conflictsCount === 0 && Boolean(suggestedMessage)
+          const generateMessageHelp = conflictsCount > 0
+            ? "Resolve conflicts before generating a commit message"
+            : !suggestedMessage
+              ? "No staged changes to summarize"
+              : commitMessage
+                ? `Replace the current input with generated message: ${commitMessagePreview}`
+                : `Insert generated message: ${commitMessagePreview}`
           const commitHelp = conflictsCount > 0
             ? "Resolve conflicts before committing"
-            : commitChangesCount === 0
-              ? "No changes to commit"
-              : stagedCount > 0
-                ? `Commit ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"} (auto-generated message)`
-                : `Commit ${commitChangesCount} tracked ${commitChangesCount === 1 ? "change" : "changes"} (auto-generated message)`
+            : stagedCount === 0
+              ? (unstagedCount + untrackedCount > 0 ? "Stage changes before committing" : "No staged changes to commit")
+              : !commitMessage
+                ? "Enter a commit message or click Generate message"
+                : `Commit ${stagedCount} staged ${stagedCount === 1 ? "file" : "files"} with message: ${commitMessagePreview}`
           const lastCommitPushed = Boolean(statusState.lastCommitPushed)
           const hasParentCommit = statusState.hasParentCommit !== false
           const canUndoCommit = !busy &&
@@ -6348,6 +6378,8 @@
                   : aheadCount > 0
                     ? `${aheadCount} ahead`
                     : "Ready"
+          const discardableCount = unstagedCount + untrackedCount
+          const stageableCount = discardableCount + conflictsCount
           return [
             ui.col({
               key: "status-commit-box",
@@ -6359,9 +6391,69 @@
               border: "border-weak",
               borderSides: [1, 0, 0, 0],
             }, [
+              ui.row({ key: "commit-message-row", w: "full", gap: 6, align: "center", wrap: true }, [
+                ui.field({
+                  key: "commit-message",
+                  editor: commitInput,
+                  w: "full",
+                  grow: 1,
+                  minW: 160,
+                  label: "Commit message",
+                  placeholder: suggestedMessage
+                    ? `Type a commit message, or generate: ${suggestedMessage}`
+                    : "Type a commit message",
+                  icon: "check",
+                  onSubmit: view.Handler(() => services.commitChanges()),
+                }),
+                ui.button({
+                  key: "commit-message-generate",
+                  text: "Generate message",
+                  size: "small",
+                  variant: "ghost",
+                  disabled: !canGenerateMessage,
+                  help: generateMessageHelp,
+                  onPress: view.Handler(services.fillCommitMessage),
+                }),
+              ]),
               ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
                 ui.text(summaryText, { size: 11, color: "text-weak", tabular: true }),
                 ui.spacer({ grow: 1 }),
+                ui.button({
+                  key: "status-discard-all",
+                  text: "Discard all",
+                  icon: "arrow-undo-down",
+                  size: "small",
+                  variant: "ghost",
+                  disabled: busy || discardableCount === 0,
+                  help: discardableCount > 0
+                    ? "Discard all unstaged and untracked changes (with confirmation)"
+                    : "No unstaged or untracked changes to discard",
+                  onPress: view.Handler(services.discardAll),
+                }),
+                ui.button({
+                  key: "status-stage-all",
+                  text: "Stage all",
+                  icon: "plus",
+                  size: "small",
+                  variant: "ghost",
+                  disabled: busy || stageableCount === 0,
+                  help: stageableCount > 0
+                    ? "Stage all changes (git add -A)"
+                    : "No changes to stage",
+                  onPress: view.Handler(services.stageAll),
+                }),
+                ui.button({
+                  key: "status-unstage-all",
+                  text: "Unstage all",
+                  icon: "minus",
+                  size: "small",
+                  variant: "ghost",
+                  disabled: busy || stagedCount === 0,
+                  help: stagedCount > 0
+                    ? "Unstage all staged changes"
+                    : "No staged changes to unstage",
+                  onPress: view.Handler(services.unstageAll),
+                }),
                 ui.button({
                   key: "commit-submit",
                   text: isSendingCommit ? "Committing…" : "Commit",
@@ -6405,21 +6497,17 @@
                   help: pushHelp,
                   onPress: view.Handler(services.pushChanges),
                 }),
-                ...(showRelease
-                  ? [
-                      ui.button({
-                        key: "plugin-release",
-                        text: isSendingRelease ? "Releasing…" : "Release",
-                        icon: "cloud-upload",
-                        size: "small",
-                        variant: "ghost",
-                        loading: isSendingRelease,
-                        disabled: !canRelease,
-                        help: releaseHelp,
-                        onPress: view.Handler(services.releasePlugin),
-                      }),
-                    ]
-                  : []),
+                ui.button({
+                  key: "plugin-release",
+                  text: isSendingRelease ? "Releasing…" : "Release",
+                  icon: "cloud-upload",
+                  size: "small",
+                  variant: "ghost",
+                  loading: isSendingRelease,
+                  disabled: !canRelease,
+                  help: releaseHelp,
+                  onPress: view.Handler(services.releasePlugin),
+                }),
               ]),
               ...(store.gitAction?.error
                 ? [ui.text(store.gitAction.error, { key: "git-action-error", size: 11, color: "#f85149", wrap: true })]
@@ -8325,22 +8413,11 @@
                       ? "Filter by title, repository, #number, author, or label"
                       : "Filter by title, repository, #number, or draft"
 
-          const hasConflicts = Boolean(statusState.groups?.conflicts?.length) || store.statusScope === "conflicts"
-          const visibleStatusScopes = STATUS_SCOPES.filter(({ id }) => id !== "conflicts" || hasConflicts)
-
-          const rawStagedTotal = statusReady ? (statusState.groups?.staged?.length || 0) : 0
-          const rawDiscardableTotal = statusReady
-            ? (statusState.groups?.unstaged?.length || 0) + (statusState.groups?.untracked?.length || 0)
-            : 0
-          const rawUnstagedTotal = statusReady
-            ? rawDiscardableTotal + (statusState.groups?.conflicts?.length || 0)
-            : 0
-          const gitActionBusy = Boolean(store.gitAction?.busy)
           const subTabRow = isCodeTab
             ? renderCodeNavBar(view)
             : isStatusTab
               ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1", wrap: true }, [
-                ...visibleStatusScopes.map(({ id, label }) => {
+                ...STATUS_SCOPES.map(({ id, label }) => {
                   const isStashItem = id === "stash"
                   const count = isStashItem
                     ? filteredStashes.length
@@ -8367,49 +8444,6 @@
                     }),
                   })
                 }),
-                ...(!isStashScope
-                  ? [
-                      ui.spacer({ grow: 1 }),
-                      ui.button({
-                        key: "status-discard-all",
-                        text: "Discard all",
-                        icon: "arrow-undo-down",
-                        size: "small",
-                        variant: "ghost",
-                        disabled: gitActionBusy || !statusReady || rawDiscardableTotal === 0,
-                        help: rawDiscardableTotal > 0
-                          ? "Discard all unstaged and untracked changes (with confirmation)"
-                          : "No unstaged or untracked changes to discard",
-                        onPress: view.Handler(services.discardAll),
-                      }),
-                      ui.button({
-                        key: "status-stage-all",
-                        text: "Stage all",
-                        icon: "plus",
-                        size: "small",
-                        variant: "ghost",
-                        disabled: gitActionBusy || !statusReady || rawUnstagedTotal === 0,
-                        help: rawUnstagedTotal > 0
-                          ? "Stage all changes (git add -A)"
-                          : "No changes to stage",
-                        onPress: view.Handler(services.stageAll),
-                      }),
-                      ...(statusReady && rawStagedTotal > 0
-                        ? [
-                            ui.button({
-                              key: "status-unstage-all",
-                              text: "Unstage all",
-                              icon: "minus",
-                              size: "small",
-                              variant: "ghost",
-                              disabled: gitActionBusy,
-                              help: "Unstage all staged changes",
-                              onPress: view.Handler(services.unstageAll),
-                            }),
-                          ]
-                        : []),
-                    ]
-                  : []),
               ])
             : isActionsTab
               ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1", wrap: true }, [
@@ -8982,6 +9016,7 @@
         const search = ctx.CreateEditor("")
         const branchInput = ctx.CreateEditor("")
         const stashInput = ctx.CreateEditor("")
+        const commitInput = ctx.CreateEditor("")
         const store = {
           state: { status: "idle" },
           issueState: { status: "idle" },
@@ -9050,6 +9085,7 @@
           Dialog,
           branchInput,
           stashInput,
+          commitInput,
           store,
           changed,
           resolveDirectory,
@@ -9066,6 +9102,7 @@
           search,
           branchInput,
           stashInput,
+          commitInput,
           changed,
           store,
           services,
@@ -9091,6 +9128,7 @@
           store.releasesState = createEmptyReleasesState(nextDir)
           store.repoInfo = createEmptyRepoInfo(nextDir)
           store.gitAction = { busy: false, kind: null, error: null, message: null }
+          if (!commitInput?.Focused?.()) commitInput?.SetText?.("")
           store.branchAction = { busy: false, error: null, message: null }
           store.stashAction = { busy: false, error: null, message: null }
           store.expandedDiffKey = null
@@ -9127,6 +9165,7 @@
         search.Changed.Connect(resetVisible)
         branchInput.Changed.Connect(() => changed.Fire())
         stashInput.Changed.Connect(() => changed.Fire())
+        commitInput.Changed.Connect(() => changed.Fire())
 
         const routedConn = Sessions?.RoutedChanged?.Connect?.((session) => {
           const didChange = syncDirectory(session?.directory)
@@ -9206,7 +9245,13 @@
           render: (view, props) => {
             syncDirectory(props?.directory)
             ensureActiveSectionLoaded(true)
-            return view.Memo("opencode-github-git", changed.Version(), () => renderPanel(view))
+            const editorVersion = [
+              search?.Version?.(),
+              branchInput?.Version?.(),
+              stashInput?.Version?.(),
+              commitInput?.Version?.(),
+            ].join(":")
+            return view.Memo("opencode-github-git", `${changed.Version()}|${editorVersion}`, () => renderPanel(view))
           },
         })
 

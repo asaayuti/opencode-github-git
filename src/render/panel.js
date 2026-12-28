@@ -544,22 +544,11 @@ function createPanelRenderer(ctx, renderers) {
                 ? "Filter by title, repository, #number, author, or label"
                 : "Filter by title, repository, #number, or draft"
 
-    const hasConflicts = Boolean(statusState.groups?.conflicts?.length) || store.statusScope === "conflicts"
-    const visibleStatusScopes = STATUS_SCOPES.filter(({ id }) => id !== "conflicts" || hasConflicts)
-
-    const rawStagedTotal = statusReady ? (statusState.groups?.staged?.length || 0) : 0
-    const rawDiscardableTotal = statusReady
-      ? (statusState.groups?.unstaged?.length || 0) + (statusState.groups?.untracked?.length || 0)
-      : 0
-    const rawUnstagedTotal = statusReady
-      ? rawDiscardableTotal + (statusState.groups?.conflicts?.length || 0)
-      : 0
-    const gitActionBusy = Boolean(store.gitAction?.busy)
     const subTabRow = isCodeTab
       ? renderCodeNavBar(view)
       : isStatusTab
         ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1", wrap: true }, [
-          ...visibleStatusScopes.map(({ id, label }) => {
+          ...STATUS_SCOPES.map(({ id, label }) => {
             const isStashItem = id === "stash"
             const count = isStashItem
               ? filteredStashes.length
@@ -586,49 +575,6 @@ function createPanelRenderer(ctx, renderers) {
               }),
             })
           }),
-          ...(!isStashScope
-            ? [
-                ui.spacer({ grow: 1 }),
-                ui.button({
-                  key: "status-discard-all",
-                  text: "Discard all",
-                  icon: "arrow-undo-down",
-                  size: "small",
-                  variant: "ghost",
-                  disabled: gitActionBusy || !statusReady || rawDiscardableTotal === 0,
-                  help: rawDiscardableTotal > 0
-                    ? "Discard all unstaged and untracked changes (with confirmation)"
-                    : "No unstaged or untracked changes to discard",
-                  onPress: view.Handler(services.discardAll),
-                }),
-                ui.button({
-                  key: "status-stage-all",
-                  text: "Stage all",
-                  icon: "plus",
-                  size: "small",
-                  variant: "ghost",
-                  disabled: gitActionBusy || !statusReady || rawUnstagedTotal === 0,
-                  help: rawUnstagedTotal > 0
-                    ? "Stage all changes (git add -A)"
-                    : "No changes to stage",
-                  onPress: view.Handler(services.stageAll),
-                }),
-                ...(statusReady && rawStagedTotal > 0
-                  ? [
-                      ui.button({
-                        key: "status-unstage-all",
-                        text: "Unstage all",
-                        icon: "minus",
-                        size: "small",
-                        variant: "ghost",
-                        disabled: gitActionBusy,
-                        help: "Unstage all staged changes",
-                        onPress: view.Handler(services.unstageAll),
-                      }),
-                    ]
-                  : []),
-              ]
-            : []),
         ])
       : isActionsTab
         ? ui.row({ gap: 4, px: 6, py: 6, align: "center", fill: "surface-1", wrap: true }, [

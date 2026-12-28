@@ -38,6 +38,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const search = ctx.CreateEditor("")
   const branchInput = ctx.CreateEditor("")
   const stashInput = ctx.CreateEditor("")
+  const commitInput = ctx.CreateEditor("")
   const store = {
     state: { status: "idle" },
     issueState: { status: "idle" },
@@ -106,6 +107,7 @@ module.exports = plugin.defineWindow((ctx) => {
     Dialog,
     branchInput,
     stashInput,
+    commitInput,
     store,
     changed,
     resolveDirectory,
@@ -122,6 +124,7 @@ module.exports = plugin.defineWindow((ctx) => {
     search,
     branchInput,
     stashInput,
+    commitInput,
     changed,
     store,
     services,
@@ -147,6 +150,7 @@ module.exports = plugin.defineWindow((ctx) => {
     store.releasesState = createEmptyReleasesState(nextDir)
     store.repoInfo = createEmptyRepoInfo(nextDir)
     store.gitAction = { busy: false, kind: null, error: null, message: null }
+    if (!commitInput?.Focused?.()) commitInput?.SetText?.("")
     store.branchAction = { busy: false, error: null, message: null }
     store.stashAction = { busy: false, error: null, message: null }
     store.expandedDiffKey = null
@@ -183,6 +187,7 @@ module.exports = plugin.defineWindow((ctx) => {
   search.Changed.Connect(resetVisible)
   branchInput.Changed.Connect(() => changed.Fire())
   stashInput.Changed.Connect(() => changed.Fire())
+  commitInput.Changed.Connect(() => changed.Fire())
 
   const routedConn = Sessions?.RoutedChanged?.Connect?.((session) => {
     const didChange = syncDirectory(session?.directory)
@@ -262,7 +267,13 @@ module.exports = plugin.defineWindow((ctx) => {
     render: (view, props) => {
       syncDirectory(props?.directory)
       ensureActiveSectionLoaded(true)
-      return view.Memo("opencode-github-git", changed.Version(), () => renderPanel(view))
+      const editorVersion = [
+        search?.Version?.(),
+        branchInput?.Version?.(),
+        stashInput?.Version?.(),
+        commitInput?.Version?.(),
+      ].join(":")
+      return view.Memo("opencode-github-git", `${changed.Version()}|${editorVersion}`, () => renderPanel(view))
     },
   })
 

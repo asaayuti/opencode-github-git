@@ -68,9 +68,7 @@ function summarizeEntries(entries) {
 
 function suggestCommitMessage(statusState) {
   const groups = statusState?.groups || {}
-  const staged = Array.isArray(groups.staged) ? groups.staged : []
-  const unstaged = Array.isArray(groups.unstaged) ? groups.unstaged : []
-  const entries = staged.length > 0 ? staged : unstaged
+  const entries = Array.isArray(groups.staged) ? groups.staged : []
   if (entries.length === 0) return ""
   const paths = entries.map((entry) => String(entry.path || "")).filter(Boolean)
   const allAdded = entries.every((entry) => actionForEntry(entry) === "add")
