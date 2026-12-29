@@ -21,6 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Commit** and **Push** now run directly with the typed commit message (no commit-message dialog), and require a non-empty message before committing. **Commit**, **Push**, **Git init**, **Release**, and **Merge to master** run directly instead of placing or sending prompts. Release suggests a SemVer bump from conventional commits (or uses a manifest version already ahead of the latest tag), confirms the version in a dialog, updates `plugin.toml`/`package.json`/`CHANGELOG.md`, commits `chore(release): vX.Y.Z` when needed, creates an annotated tag, pushes branch/tag, and publishes a GitHub Release via `gh` when a GitHub remote is configured. **Merge to master** confirms, checks for a clean working tree, switches to `master`, and runs `git merge --no-edit <branch>` directly (conflicts are left for manual resolution; nothing is pushed).
 - Plugin capabilities updated to `process`, `workspace-write`, `embeds`, and `server-write`; `server-write` is used by **Generate message** to call the local OpenCode server's `/api/experimental/generate/text` endpoint, while Commit, Push, Git init, Release, and Merge to master still run directly without sending prompts to a session.
 
+## [1.13.0] - 2026-12-30
+
+### Added
+- add generated commit bodies and multiline message field
+- move Stash controls to All status scope
+- update diffStats and extractAddedSymbols
+- open GitHub links in OpenCode browser
+
 ## [1.12.0] - 2026-12-26
 
 ### Added
