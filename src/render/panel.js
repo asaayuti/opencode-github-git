@@ -175,6 +175,7 @@ function createPanelRenderer(ctx, renderers) {
     const isGitTab = activeSection === "git"
     const isStatusTab = activeSection === "status"
     const isStashScope = isStatusTab && store.statusScope === "stash"
+    const isStatusAllScope = isStatusTab && store.statusScope === "all"
     const isIssuesTab = activeSection === "issues"
     const isActionsTab = activeSection === "actions"
     const isReleasesTab = activeSection === "releases"
@@ -788,7 +789,7 @@ function createPanelRenderer(ctx, renderers) {
         subTabRow,
         ...(isStatusTab ? renderStatusMeta() : []),
         ...(isStatusTab && !isStashScope ? renderCommitBox(view) : []),
-        ...(isStashScope ? renderStashBar(view) : []),
+        ...(isStatusAllScope ? renderStashBar(view) : []),
         ...(isGitTab ? renderGitMeta() : []),
         ui.col({
           key: isCodeTab
