@@ -52,7 +52,7 @@ const {
 const { classifyDiffLine } = require("../parsers")
 
 function createReleaseRenderers(ctx) {
-  const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+  const { ui, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
 
   function renderReleaseNotesPreview(view, release) {
     const tagName = release.tagName
@@ -103,7 +103,7 @@ function createReleaseRenderers(ctx) {
                 variant: "ghost",
                 onPress: view.Handler(() => {
                   if (GITHUB_RELEASE_URL.test(releaseUrl)) {
-                    System.OpenExternal(releaseUrl)
+                    openUrl(releaseUrl)
                   }
                 }),
               }),

@@ -52,7 +52,7 @@ const {
 const { classifyDiffLine } = require("../parsers")
 
 function createGitRenderers(ctx) {
-  const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+  const { ui, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
 
   function renderCommitRows(view, commits) {
     if (commits.length === 0) {
@@ -94,7 +94,7 @@ function createGitRenderers(ctx) {
                 variant: "ghost",
                 onPress: view.Handler(() => {
                   if (GITHUB_COMMIT_URL.test(commitUrl)) {
-                    System.OpenExternal(commitUrl)
+                    openUrl(commitUrl)
                   }
                 }),
               })

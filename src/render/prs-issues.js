@@ -52,7 +52,7 @@ const {
 const { classifyDiffLine } = require("../parsers")
 
 function createPrIssueRenderers(ctx) {
-  const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+  const { ui, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
 
   function renderRows(view, rows) {
     if (rows.length === 0) {
@@ -74,7 +74,7 @@ function createPrIssueRenderers(ctx) {
             variant: "ghost",
             onPress: view.Handler(() => {
               if (GITHUB_PR_URL.test(pr.url)) {
-                System.OpenExternal(pr.url)
+                openUrl(pr.url)
               }
             }),
           }),
@@ -140,7 +140,7 @@ function createPrIssueRenderers(ctx) {
             variant: "ghost",
             onPress: view.Handler(() => {
               if (GITHUB_ISSUE_URL.test(issue.url)) {
-                System.OpenExternal(issue.url)
+                openUrl(issue.url)
               }
             }),
           }),

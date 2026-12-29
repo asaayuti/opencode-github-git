@@ -1,6 +1,7 @@
 const plugin = require("@opencode/plugin")
 const ui = require("@opencode/ui")
 const { PAGE_SIZE } = require("./constants")
+const { createUrlOpener } = require("./open-url")
 const {
   createEmptyGitState,
   createEmptyStatusState,
@@ -21,9 +22,17 @@ module.exports = plugin.defineWindow((ctx) => {
   const System = ctx.GetService("System")
   const Sessions = ctx.GetService("Sessions")
   const Composer = ctx.GetService("Composer")
+  let Browser = null
+  let Contracts = null
   let Workspace = null
   let App = null
   let Dialog = null
+  try {
+    Browser = ctx.GetService("Browser")
+  } catch {}
+  try {
+    Contracts = ctx.GetService("Contracts")
+  } catch {}
   try {
     Workspace = ctx.GetService("Workspace")
   } catch {}
@@ -85,6 +94,8 @@ module.exports = plugin.defineWindow((ctx) => {
     changed.Fire()
   }
 
+  const openUrl = createUrlOpener({ System, Browser, Sessions, Contracts })
+
   function resolveDirectory(hint) {
     if (hint) return hint
     try {
@@ -121,6 +132,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const { renderPanel, renderAboutPage } = createRenderer({
     ui,
     System,
+    openUrl,
     search,
     branchInput,
     stashInput,

@@ -52,7 +52,7 @@ const {
 const { classifyDiffLine } = require("../parsers")
 
 function createActionRenderers(ctx) {
-  const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+  const { ui, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
 
   function renderActionRows(view, runs) {
     if (runs.length === 0) {
@@ -93,7 +93,7 @@ function createActionRenderers(ctx) {
                 variant: "ghost",
                 onPress: view.Handler(() => {
                   if (GITHUB_ACTION_RUN_URL.test(runUrl)) {
-                    System.OpenExternal(runUrl)
+                    openUrl(runUrl)
                   }
                 }),
               })

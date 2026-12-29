@@ -52,7 +52,7 @@ const {
 const { classifyDiffLine } = require("../parsers")
 
 function createAboutRenderer(ctx) {
-  const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+  const { ui, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
 
   function renderAboutPage(view) {
     const versionText = PLUGIN_VERSION ? `v${PLUGIN_VERSION}` : "Unknown"
@@ -98,7 +98,7 @@ function createAboutRenderer(ctx) {
             size: "small",
             variant: "neutral",
             onPress: view.Handler(() => {
-              System.OpenExternal(PLUGIN_REPO_URL)
+              openUrl(PLUGIN_REPO_URL)
             }),
           }),
           ui.button({
@@ -107,7 +107,7 @@ function createAboutRenderer(ctx) {
             size: "small",
             variant: "ghost",
             onPress: view.Handler(() => {
-              System.OpenExternal(PLUGIN_RELEASES_URL)
+              openUrl(PLUGIN_RELEASES_URL)
             }),
           }),
           ui.button({
@@ -116,7 +116,7 @@ function createAboutRenderer(ctx) {
             size: "small",
             variant: "ghost",
             onPress: view.Handler(() => {
-              System.OpenExternal(PLUGIN_ISSUES_URL)
+              openUrl(PLUGIN_ISSUES_URL)
             }),
           }),
         ]),

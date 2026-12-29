@@ -243,6 +243,68 @@
         GITHUB_LABEL_COLOR,
       }
     },
+    "src/open-url.js": (module, exports, require, __require) => {
+      function createUrlOpener({ System, Browser, Sessions, Contracts }) {
+        function openExternalFallback(url) {
+          try {
+            System.OpenExternal(url)
+          } catch {}
+        }
+
+        function getBrowserContract() {
+          try {
+            return Contracts?.Use?.("browser")?.Get?.() || null
+          } catch {
+            return null
+          }
+        }
+
+        function getRoutedSessionId() {
+          try {
+            return Sessions?.Routed?.()?.id || ""
+          } catch {
+            return ""
+          }
+        }
+
+        return function openUrl(url) {
+          if (!url) return
+          const sessionId = getRoutedSessionId()
+          const fallback = () => openExternalFallback(url)
+          try {
+            const contract = getBrowserContract()
+            if (contract && typeof contract.open === "function" && sessionId) {
+              if (!contract.canOpen || contract.canOpen(sessionId, url)) {
+                contract.open(sessionId, url)
+                return
+              }
+            }
+          } catch {}
+          try {
+            if (Browser && typeof Browser.OpenAsync === "function") {
+              const spec = { url }
+              if (sessionId) spec.sessionId = sessionId
+              const pending = Browser.OpenAsync(spec)
+              if (pending && typeof pending.then === "function") {
+                pending.then(
+                  (tab) => {
+                    if (!tab) fallback()
+                  },
+                  fallback
+                )
+                return
+              }
+              if (pending) return
+            }
+          } catch {}
+          fallback()
+        }
+      }
+
+      module.exports = {
+        createUrlOpener,
+      }
+    },
     "src/utils.js": (module, exports, require, __require) => {
       const {
         STATUS_GROUPS,
@@ -5664,7 +5726,7 @@
       const { classifyDiffLine } = __require("src/parsers.js")
 
       function createPrIssueRenderers(ctx) {
-        const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+        const { ui, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
 
         function renderRows(view, rows) {
           if (rows.length === 0) {
@@ -5686,7 +5748,7 @@
                   variant: "ghost",
                   onPress: view.Handler(() => {
                     if (GITHUB_PR_URL.test(pr.url)) {
-                      System.OpenExternal(pr.url)
+                      openUrl(pr.url)
                     }
                   }),
                 }),
@@ -5752,7 +5814,7 @@
                   variant: "ghost",
                   onPress: view.Handler(() => {
                     if (GITHUB_ISSUE_URL.test(issue.url)) {
-                      System.OpenExternal(issue.url)
+                      openUrl(issue.url)
                     }
                   }),
                 }),
@@ -5859,7 +5921,7 @@
       const { classifyDiffLine } = __require("src/parsers.js")
 
       function createGitRenderers(ctx) {
-        const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+        const { ui, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
 
         function renderCommitRows(view, commits) {
           if (commits.length === 0) {
@@ -5901,7 +5963,7 @@
                       variant: "ghost",
                       onPress: view.Handler(() => {
                         if (GITHUB_COMMIT_URL.test(commitUrl)) {
-                          System.OpenExternal(commitUrl)
+                          openUrl(commitUrl)
                         }
                       }),
                     })
@@ -6707,7 +6769,7 @@
       const { classifyDiffLine } = __require("src/parsers.js")
 
       function createActionRenderers(ctx) {
-        const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+        const { ui, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
 
         function renderActionRows(view, runs) {
           if (runs.length === 0) {
@@ -6748,7 +6810,7 @@
                       variant: "ghost",
                       onPress: view.Handler(() => {
                         if (GITHUB_ACTION_RUN_URL.test(runUrl)) {
-                          System.OpenExternal(runUrl)
+                          openUrl(runUrl)
                         }
                       }),
                     })
@@ -6834,7 +6896,7 @@
       const { classifyDiffLine } = __require("src/parsers.js")
 
       function createReleaseRenderers(ctx) {
-        const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+        const { ui, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
 
         function renderReleaseNotesPreview(view, release) {
           const tagName = release.tagName
@@ -6885,7 +6947,7 @@
                       variant: "ghost",
                       onPress: view.Handler(() => {
                         if (GITHUB_RELEASE_URL.test(releaseUrl)) {
-                          System.OpenExternal(releaseUrl)
+                          openUrl(releaseUrl)
                         }
                       }),
                     }),
@@ -7951,7 +8013,7 @@
       const { classifyDiffLine } = __require("src/parsers.js")
 
       function createPanelRenderer(ctx, renderers) {
-        const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+        const { ui, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
         const { renderRows, renderIssueRows, renderCommitRows, renderCommitsHeader, renderGitMeta, renderBranchPicker, renderDiffPreview, renderStatusEntryRow, renderCommitBox, renderStatusRows, renderStatusMeta, renderActionRows, renderReleaseNotesPreview, renderReleaseRows, renderBranchesSection, renderBranchHeaderActions, renderStashDiffPreview, renderStashBar, renderStashRows, renderCodeNavBar, renderCodeRows, renderCodeFile } = renderers
 
         function activateSection(id) {
@@ -8599,7 +8661,7 @@
                     GITHUB_ACTIONS_URL.test(headerGithubUrl) ||
                     GITHUB_RELEASES_URL.test(headerGithubUrl)
                   ) {
-                    System.OpenExternal(headerGithubUrl)
+                    openUrl(headerGithubUrl)
                   }
                 }),
               }),
@@ -8756,7 +8818,7 @@
                             minW: 0,
                             onPress: view.Handler(() => {
                               if (GITHUB_REPO_URL.test(footerGithubRepoUrl)) {
-                                System.OpenExternal(footerGithubRepoUrl)
+                                openUrl(footerGithubRepoUrl)
                               }
                             }),
                           }),
@@ -8886,7 +8948,7 @@
       const { classifyDiffLine } = __require("src/parsers.js")
 
       function createAboutRenderer(ctx) {
-        const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+        const { ui, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
 
         function renderAboutPage(view) {
           const versionText = PLUGIN_VERSION ? `v${PLUGIN_VERSION}` : "Unknown"
@@ -8932,7 +8994,7 @@
                   size: "small",
                   variant: "neutral",
                   onPress: view.Handler(() => {
-                    System.OpenExternal(PLUGIN_REPO_URL)
+                    openUrl(PLUGIN_REPO_URL)
                   }),
                 }),
                 ui.button({
@@ -8941,7 +9003,7 @@
                   size: "small",
                   variant: "ghost",
                   onPress: view.Handler(() => {
-                    System.OpenExternal(PLUGIN_RELEASES_URL)
+                    openUrl(PLUGIN_RELEASES_URL)
                   }),
                 }),
                 ui.button({
@@ -8950,7 +9012,7 @@
                   size: "small",
                   variant: "ghost",
                   onPress: view.Handler(() => {
-                    System.OpenExternal(PLUGIN_ISSUES_URL)
+                    openUrl(PLUGIN_ISSUES_URL)
                   }),
                 }),
               ]),
@@ -9012,6 +9074,7 @@
       const plugin = require("@opencode/plugin")
       const ui = require("@opencode/ui")
       const { PAGE_SIZE } = __require("src/constants.js")
+      const { createUrlOpener } = __require("src/open-url.js")
       const {
         createEmptyGitState,
         createEmptyStatusState,
@@ -9032,9 +9095,17 @@
         const System = ctx.GetService("System")
         const Sessions = ctx.GetService("Sessions")
         const Composer = ctx.GetService("Composer")
+        let Browser = null
+        let Contracts = null
         let Workspace = null
         let App = null
         let Dialog = null
+        try {
+          Browser = ctx.GetService("Browser")
+        } catch {}
+        try {
+          Contracts = ctx.GetService("Contracts")
+        } catch {}
         try {
           Workspace = ctx.GetService("Workspace")
         } catch {}
@@ -9096,6 +9167,8 @@
           changed.Fire()
         }
 
+        const openUrl = createUrlOpener({ System, Browser, Sessions, Contracts })
+
         function resolveDirectory(hint) {
           if (hint) return hint
           try {
@@ -9132,6 +9205,7 @@
         const { renderPanel, renderAboutPage } = createRenderer({
           ui,
           System,
+          openUrl,
           search,
           branchInput,
           stashInput,

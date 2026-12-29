@@ -51,7 +51,7 @@ const {
 const { classifyDiffLine } = require("../parsers")
 
 function createPanelRenderer(ctx, renderers) {
-  const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+  const { ui, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
   const { renderRows, renderIssueRows, renderCommitRows, renderCommitsHeader, renderGitMeta, renderBranchPicker, renderDiffPreview, renderStatusEntryRow, renderCommitBox, renderStatusRows, renderStatusMeta, renderActionRows, renderReleaseNotesPreview, renderReleaseRows, renderBranchesSection, renderBranchHeaderActions, renderStashDiffPreview, renderStashBar, renderStashRows, renderCodeNavBar, renderCodeRows, renderCodeFile } = renderers
 
   function activateSection(id) {
@@ -699,7 +699,7 @@ function createPanelRenderer(ctx, renderers) {
               GITHUB_ACTIONS_URL.test(headerGithubUrl) ||
               GITHUB_RELEASES_URL.test(headerGithubUrl)
             ) {
-              System.OpenExternal(headerGithubUrl)
+              openUrl(headerGithubUrl)
             }
           }),
         }),
@@ -856,7 +856,7 @@ function createPanelRenderer(ctx, renderers) {
                       minW: 0,
                       onPress: view.Handler(() => {
                         if (GITHUB_REPO_URL.test(footerGithubRepoUrl)) {
-                          System.OpenExternal(footerGithubRepoUrl)
+                          openUrl(footerGithubRepoUrl)
                         }
                       }),
                     }),
