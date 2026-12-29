@@ -8,7 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Auto-generated commit messages for **Commit** and **Push** based on the changed files (`docs`, `test`, `ci`, `feat` for new code files, otherwise `chore`).
+- **Generate message** now reads the staged diff and recent commit style, asks the server's default model via `/api/experimental/generate/text` for a context-aware Conventional Commit message, and falls back to an improved diff-aware local summary when the model is unavailable; it no longer emits generic `chore: update N files` messages.
+- Improved local commit-message suggestions and placeholder now infer type/scope from changed paths and added code symbols, and list affected files instead of file counts.
 - Editable **Commit message** field in **Status** for manual input, with a **Generate message** button that fills the suggested message from staged files; **Commit** requires staged files and a non-empty message (and **Push** requires a message only when it will commit staged changes first), and the field clears after a successful commit.
 - **Commit** now only commits staged changes and never auto-stages unstaged tracked files; **Generate message** summarizes staged files only.
 - **Rollback** button in **Status**: after destructive confirmation, runs `git reset --hard HEAD` and `git clean -fd` to discard all staged, unstaged, untracked, and conflicted local changes while keeping ignored files; disabled when there are no commits or no local changes.

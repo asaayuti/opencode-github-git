@@ -42,10 +42,15 @@ const {
   parseGitBranches,
   parseGitStashList,
 } = require("../parsers")
-const { suggestCommitMessage } = require("../commit-message")
+const {
+  suggestCommitMessage,
+  buildCommitMessagePrompt,
+  parseGeneratedCommitMessage,
+  MAX_RECENT_COMMITS,
+} = require("../commit-message")
 
 function createGitActionServices(ctx, services) {
-  const { Workspace, Dialog, commitInput, store, changed, resolveDirectory, runtime } = ctx
+  const { Workspace, Dialog, Server, commitInput, store, changed, resolveDirectory, runtime } = ctx
   const runGit = (...args) => services.runGit(...args)
   const refreshStatus = (...args) => services.refreshStatus(...args)
   const refreshGit = (...args) => services.refreshGit(...args)
@@ -142,21 +147,92 @@ function createGitActionServices(ctx, services) {
   function fillCommitMessage() {
     if (store.gitAction?.busy) return
     const statusState = store.statusState
-    if (!statusState || statusState.status !== "ready") return
+    const dir = statusState?.repoRoot || store.activeDir
+    if (!statusState || statusState.status !== "ready" || !dir) return
     if ((statusState.groups?.conflicts?.length || 0) > 0) {
       store.gitAction = { busy: false, kind: null, error: "Resolve conflicts before generating a commit message.", message: null }
       changed.Fire()
       return
     }
-    const message = suggestCommitMessage(statusState)
-    if (!message) {
+    const entries = Array.isArray(statusState.groups?.staged) ? statusState.groups.staged : []
+    if (entries.length === 0) {
       store.gitAction = { busy: false, kind: null, error: "No staged changes to summarize.", message: null }
       changed.Fire()
       return
     }
-    store.gitAction = { busy: false, kind: null, error: null, message: null }
-    commitInput?.SetText?.(message)
+    const actionDir = store.activeDir
+    const branch = statusState.branch || ""
+    store.gitAction = { busy: true, kind: "generate-message", error: null, message: "Generating commit message…" }
     changed.Fire()
+    task.spawn(async () => {
+      try {
+        let diffText = ""
+        let recentSubjects = []
+        try {
+          const [diffRes, logRes] = await Promise.all([
+            runGit(dir, ["--no-optional-locks", "diff", "--cached", "--no-color", "--no-ext-diff", "-M"], 30),
+            runGit(dir, ["log", `-${MAX_RECENT_COMMITS}`, "--format=%s"], 15),
+          ])
+          if (diffRes?.ok) diffText = String(diffRes.stdout || "")
+          if (logRes?.ok) {
+            recentSubjects = String(logRes.stdout || "")
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter(Boolean)
+          }
+        } catch {}
+        let message = ""
+        let failureReason = ""
+        if (Server && typeof Server.RequestAsync === "function") {
+          try {
+            const prompt = buildCommitMessagePrompt({ entries, diffText, recentSubjects, branch })
+            const res = await Server.RequestAsync(
+              "POST",
+              "/api/experimental/generate/text",
+              { prompt },
+              { timeout: 60, directory: dir },
+            )
+            if (store.activeDir !== actionDir) return
+            if (!res?.ok) {
+              throw new Error(String(res?.text || res?.error || `Generate request failed (${res?.status || 0}).`).slice(0, 300))
+            }
+            const raw = res.json?.data?.text ?? res.json?.text ?? ""
+            message = parseGeneratedCommitMessage(raw)
+            if (!message) throw new Error("Model returned no usable commit message.")
+          } catch (error) {
+            failureReason = String(error?.message || error).slice(0, 200)
+          }
+        } else {
+          failureReason = "Server service unavailable."
+        }
+        if (store.activeDir !== actionDir) return
+        if (!message) message = suggestCommitMessage(statusState, { diffText })
+        if (!message) {
+          store.gitAction = {
+            busy: false,
+            kind: null,
+            error: failureReason
+              ? `Could not generate commit message (${failureReason}).`
+              : "No staged changes to summarize.",
+            message: null,
+          }
+          changed.Fire()
+          return
+        }
+        store.gitAction = { busy: false, kind: null, error: null, message: null }
+        commitInput?.SetText?.(message)
+        changed.Fire()
+      } catch (error) {
+        if (store.activeDir !== actionDir) return
+        store.gitAction = {
+          busy: false,
+          kind: null,
+          error: String(error?.message || error).slice(0, 500),
+          message: null,
+        }
+        changed.Fire()
+      }
+    })
   }
 
   function commitChanges() {

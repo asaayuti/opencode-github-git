@@ -42,6 +42,10 @@ module.exports = plugin.defineWindow((ctx) => {
   try {
     Dialog = ctx.GetService("Dialog")
   } catch {}
+  let Server = null
+  try {
+    Server = ctx.GetService("Server")
+  } catch {}
 
   const changed = ctx.CreateSignal()
   const search = ctx.CreateEditor("")
@@ -114,6 +118,7 @@ module.exports = plugin.defineWindow((ctx) => {
     Workspace,
     Composer,
     Sessions,
+    Server,
     Layout,
     Dialog,
     branchInput,

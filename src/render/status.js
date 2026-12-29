@@ -200,6 +200,7 @@ function createStatusRenderers(ctx) {
     const isSendingPush = busy && store.gitAction?.kind === "push"
     const isSendingRelease = busy && store.gitAction?.kind === "release"
     const isRollingBack = busy && store.gitAction?.kind === "rollback-changes"
+    const isGeneratingMessage = busy && store.gitAction?.kind === "generate-message"
     const stagedCount = statusState.groups?.staged?.length || 0
     const unstagedCount = statusState.groups?.unstaged?.length || 0
     const untrackedCount = statusState.groups?.untracked?.length || 0
@@ -299,13 +300,15 @@ function createStatusRenderers(ctx) {
                       : `Push to ${pushRemoteName}`
                     : `Push and set upstream ${pushRemoteName}/${statusState.branch}`
     const canGenerateMessage = !busy && conflictsCount === 0 && Boolean(suggestedMessage)
-    const generateMessageHelp = conflictsCount > 0
-      ? "Resolve conflicts before generating a commit message"
-      : !suggestedMessage
-        ? "No staged changes to summarize"
-        : commitMessage
-          ? `Replace the current input with generated message: ${commitMessagePreview}`
-          : `Insert generated message: ${commitMessagePreview}`
+    const generateMessageHelp = isGeneratingMessage
+      ? "Generating commit message from staged changes…"
+      : conflictsCount > 0
+        ? "Resolve conflicts before generating a commit message"
+        : !suggestedMessage
+          ? "No staged changes to summarize"
+          : commitMessage
+            ? "Replace the current input with a commit message generated from the staged diff"
+            : "Generate a commit message from the staged diff"
     const commitHelp = conflictsCount > 0
       ? "Resolve conflicts before committing"
       : stagedCount === 0
@@ -369,9 +372,10 @@ function createStatusRenderers(ctx) {
           }),
           ui.button({
             key: "commit-message-generate",
-            text: "Generate message",
+            text: isGeneratingMessage ? "Generating…" : "Generate message",
             size: "small",
             variant: "ghost",
+            loading: isGeneratingMessage,
             disabled: !canGenerateMessage,
             help: generateMessageHelp,
             onPress: view.Handler(services.fillCommitMessage),
