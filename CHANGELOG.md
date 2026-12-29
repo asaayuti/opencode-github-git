@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Generate message** now reads the staged diff and recent commit style, asks the server's default model via `/api/experimental/generate/text` for a context-aware Conventional Commit message, and falls back to an improved diff-aware local summary when the model is unavailable; it no longer emits generic `chore: update N files` messages.
+- **Generate message** now reads the staged diff and recent commit style, asks the server's default model via `/api/experimental/generate/text` for a context-aware Conventional Commit message (subject plus an optional body explaining what changed and why, kept as single-line paragraphs so the field wraps them cleanly), and falls back to an improved diff-aware local summary when the model is unavailable; it no longer emits generic `chore: update N files` messages. The commit message field is now multiline so the generated body can be reviewed and edited.
 - Improved local commit-message suggestions and placeholder now infer type/scope from changed paths and added code symbols, and list affected files instead of file counts.
 - Editable **Commit message** field in **Status** for manual input, with a **Generate message** button that fills the suggested message from staged files; **Commit** requires staged files and a non-empty message (and **Push** requires a message only when it will commit staged changes first), and the field clears after a successful commit.
 - **Commit** now only commits staged changes and never auto-stages unstaged tracked files; **Generate message** summarizes staged files only.
@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Panel header is split into two rows: the title, branch picker, and branch actions (New branch, Merge to master, Delete branch) on the first row; Open in, Refresh, and GitHub controls on the second row.
 - Header branch actions (**New branch**, **Merge to master**, **Delete branch**) stay visible and are disabled with a tooltip when unavailable instead of hiding.
 - **Commit** and **Push** now run directly with the typed commit message (no commit-message dialog), and require a non-empty message before committing. **Commit**, **Push**, **Git init**, **Release**, and **Merge to master** run directly instead of placing or sending prompts. Release suggests a SemVer bump from conventional commits (or uses a manifest version already ahead of the latest tag), confirms the version in a dialog, updates `plugin.toml`/`package.json`/`CHANGELOG.md`, commits `chore(release): vX.Y.Z` when needed, creates an annotated tag, pushes branch/tag, and publishes a GitHub Release via `gh` when a GitHub remote is configured. **Merge to master** confirms, checks for a clean working tree, switches to `master`, and runs `git merge --no-edit <branch>` directly (conflicts are left for manual resolution; nothing is pushed).
-- Plugin capabilities changed from `process` + `server-write` to `process` + `workspace-write`.
+- Plugin capabilities updated to `process`, `workspace-write`, `embeds`, and `server-write`; `server-write` is used by **Generate message** to call the local OpenCode server's `/api/experimental/generate/text` endpoint, while Commit, Push, Git init, Release, and Merge to master still run directly without sending prompts to a session.
 
 ## [1.12.0] - 2026-12-26
 

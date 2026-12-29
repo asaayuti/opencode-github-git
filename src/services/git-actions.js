@@ -206,7 +206,8 @@ function createGitActionServices(ctx, services) {
           failureReason = "Server service unavailable."
         }
         if (store.activeDir !== actionDir) return
-        if (!message) message = suggestCommitMessage(statusState, { diffText })
+        const usedFallback = !message
+        if (usedFallback) message = suggestCommitMessage(statusState, { diffText })
         if (!message) {
           store.gitAction = {
             busy: false,
@@ -219,7 +220,14 @@ function createGitActionServices(ctx, services) {
           changed.Fire()
           return
         }
-        store.gitAction = { busy: false, kind: null, error: null, message: null }
+        store.gitAction = {
+          busy: false,
+          kind: null,
+          error: null,
+          message: usedFallback && failureReason
+            ? `AI unavailable (${failureReason}) — filled a local summary.`
+            : null,
+        }
         commitInput?.SetText?.(message)
         changed.Fire()
       } catch (error) {

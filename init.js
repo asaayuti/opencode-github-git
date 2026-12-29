@@ -2152,15 +2152,19 @@
         return [
           "You write a git commit message for the staged changes below.",
           "",
-          "Return exactly one commit message line and nothing else.",
+          "Return only the commit message and nothing else.",
           "Rules:",
-          "- Use Conventional Commits format: type(scope): summary, with scope optional.",
-          "- Choose the most accurate type from the actual change: feat, fix, refactor, perf, docs, test, build, ci, style, or chore.",
-          "- Describe the concrete behavior or content that changed based on the diff. Do not write generic messages like \"update N files\" or \"update files\".",
-          "- Use imperative mood, present tense; be specific; no trailing period; 72 characters maximum.",
+          "- First line: Conventional Commits subject `type(scope): summary`, imperative mood, no trailing period, 72 characters maximum.",
+          "- Summarize the user-visible intent of the change, not low-level implementation details (avoid internal function or variable names in the subject).",
+          "- Use `feat` for new, added, or relocated user-visible behavior, UI controls, options, commands, or workflows. Use `fix` only for correcting broken behavior, `refactor` only for behavior-preserving restructuring, and docs/test/build/ci/chore as appropriate.",
+          "- For UI moves/relocations, phrase the subject as `feat: move <feature> controls to <Label> status scope` (lowercase feature, capitalized UI label) when the thing moved is a group of fields, toggles, or buttons; use `controls` rather than `bar`, `row`, or internal render names. Keep `feat(scope): ...` only if recent commits use scopes.",
+          "- Scope is optional: follow the repository's recent commit style; if recent subjects omit scope, omit it too.",
+          "- Capitalize named UI views, tabs, and scopes as proper labels (for example `All`, `Stash`, `Status`) in the subject and body.",
+          "- Never write generic messages like \"update N files\" or \"update files\".",
+          "- Add a blank line and a concise body (1-3 sentences) explaining what changed and why, especially for multi-file or behavioral changes. Keep each body paragraph on one line without hard line breaks (the UI and git viewer wrap it); skip the body only for trivial changes.",
           "- Match the repository's commit style when recent commits are shown.",
           "- Write in English.",
-          "- Output plain text only: no markdown fences, quotes, bullets, or explanations.",
+          "- Output plain text only: no markdown fences, quotes, headings, or explanations around the message.",
           "",
           `Branch: ${String(branch || "").trim() || "(unknown)"}`,
           "",
@@ -2187,36 +2191,86 @@
         return false
       }
 
+      function cleanSubjectLine(line) {
+        return String(line || "")
+          .replace(/^[-*•]\s+/, "")
+          .replace(/^(?:commit message|message|subject)\s*:\s*/i, "")
+          .replace(/^(?:here(?:'s| is| you go)[^:\n]*:)\s*/i, "")
+          .replace(/^\*{1,2}|\*{1,2}$/g, "")
+          .replace(/^["'`]+|["'`]+$/g, "")
+          .replace(/\s+/g, " ")
+          .trim()
+      }
+
+      function normalizeBodyLines(lines) {
+        const blocks = []
+        let paragraph = []
+        function flushParagraph() {
+          if (paragraph.length === 0) return
+          const text = paragraph.join(" ").replace(/\s+/g, " ").trim()
+          if (text) blocks.push(text)
+          paragraph = []
+        }
+        for (const rawLine of lines) {
+          const trimmed = String(rawLine || "").trim()
+          if (!trimmed) {
+            flushParagraph()
+            if (blocks.length > 0 && blocks[blocks.length - 1] !== "") blocks.push("")
+            continue
+          }
+          if (/^(?:[-*•]|\d+[.)])\s+/.test(trimmed)) {
+            flushParagraph()
+            blocks.push(trimmed.replace(/\s+/g, " "))
+            continue
+          }
+          paragraph.push(trimmed)
+        }
+        flushParagraph()
+        return blocks.join("\n").replace(/\n{3,}/g, "\n\n").trim()
+      }
+
       function parseGeneratedCommitMessage(rawText) {
         let text = String(rawText || "").replace(/\r\n/g, "\n").trim()
         if (!text) return ""
         text = text.replace(/^```[a-zA-Z0-9_-]*\s*\n?/, "").replace(/\n?```$/, "").trim()
-        const lines = text
-          .split("\n")
-          .map((line) => line.trim())
-          .filter(Boolean)
+        const rawLines = text.split("\n")
+        while (rawLines.length > 0 && /^```/.test(rawLines[0].trim())) rawLines.shift()
+        while (rawLines.length > 0 && /^```/.test(rawLines[rawLines.length - 1].trim())) rawLines.pop()
         const conventional = /^(?:feat|fix|docs|test|refactor|perf|build|ci|style|chore)(?:\([^)]+\))?!?:\s*\S.+/
-        let candidate = ""
-        for (const line of lines) {
-          const cleaned = line
-            .replace(/^[-*•]\s+/, "")
-            .replace(/^(?:commit message|message|subject)\s*:\s*/i, "")
-            .replace(/^(?:here(?:'s| is| you go)[^:\n]*:)\s*/i, "")
-            .replace(/^\*{1,2}|\*{1,2}$/g, "")
-            .replace(/^["'`]+|["'`]+$/g, "")
-            .trim()
+        let subject = ""
+        let subjectIndex = -1
+        let fallbackSubject = ""
+        let fallbackIndex = -1
+        for (let i = 0; i < rawLines.length; i += 1) {
+          const cleaned = cleanSubjectLine(rawLines[i])
           if (!cleaned) continue
           if (/^(?:here(?:'s| is| you go)|sure[,!]?\b)/i.test(cleaned)) continue
+          if (!fallbackSubject) {
+            fallbackSubject = cleaned
+            fallbackIndex = i
+          }
           if (conventional.test(cleaned)) {
-            candidate = cleaned
+            subject = cleaned
+            subjectIndex = i
             break
           }
-          if (!candidate) candidate = cleaned
         }
-        if (!candidate) return ""
-        candidate = trimSubject(candidate.replace(/\s+/g, " ").trim())
-        if (isGenericCommitMessage(candidate)) return ""
-        return candidate
+        if (!subject && fallbackSubject) {
+          subject = fallbackSubject
+          subjectIndex = fallbackIndex
+        }
+        if (!subject) return ""
+        subject = trimSubject(subject)
+        if (isGenericCommitMessage(subject)) return ""
+        const bodyLines = rawLines
+          .slice(subjectIndex + 1)
+          .map((line) => line.replace(/\s+$/, ""))
+          .filter((line) => !/^```/.test(line.trim()))
+        while (bodyLines.length > 0 && !bodyLines[0].trim()) bodyLines.shift()
+        while (bodyLines.length > 0 && !bodyLines[bodyLines.length - 1].trim()) bodyLines.pop()
+        const body = normalizeBodyLines(bodyLines)
+        const message = body ? `${subject}\n\n${body}` : subject
+        return message.length > 2000 ? message.slice(0, 2000).trimEnd() : message
       }
 
       module.exports = {
@@ -2437,7 +2491,8 @@
                 failureReason = "Server service unavailable."
               }
               if (store.activeDir !== actionDir) return
-              if (!message) message = suggestCommitMessage(statusState, { diffText })
+              const usedFallback = !message
+              if (usedFallback) message = suggestCommitMessage(statusState, { diffText })
               if (!message) {
                 store.gitAction = {
                   busy: false,
@@ -2450,7 +2505,14 @@
                 changed.Fire()
                 return
               }
-              store.gitAction = { busy: false, kind: null, error: null, message: null }
+              store.gitAction = {
+                busy: false,
+                kind: null,
+                error: null,
+                message: usedFallback && failureReason
+                  ? `AI unavailable (${failureReason}) — filled a local summary.`
+                  : null,
+              }
               commitInput?.SetText?.(message)
               changed.Fire()
             } catch (error) {
@@ -6596,9 +6658,16 @@
           const commitMessage = String(commitInput?.Text?.() || "").trim()
           const suggestedMessage = suggestCommitMessage(statusState)
           const displayCommitMessage = commitMessage || suggestedMessage
-          const commitMessagePreview = displayCommitMessage.length > 80
-            ? `${displayCommitMessage.slice(0, 77)}…`
-            : displayCommitMessage
+          const previewSource = displayCommitMessage.replace(/\s+/g, " ").trim()
+          const commitMessagePreview = previewSource.length > 80
+            ? `${previewSource.slice(0, 77)}…`
+            : previewSource
+          const messageLineCount = commitMessage
+            ? commitMessage
+                .split("\n")
+                .reduce((total, line) => total + Math.max(1, Math.ceil(String(line || "").length / 64)), 0)
+            : 1
+          const messageFieldMinH = Math.min(260, Math.max(40, messageLineCount * 20 + 16))
           const canCommit = !busy && conflictsCount === 0 && stagedCount > 0 && Boolean(commitMessage)
           const canRollbackChanges = !busy && !statusState.initial && localChangesCount > 0
           const rollbackChangesHelp = statusState.initial
@@ -6749,6 +6818,8 @@
                   w: "full",
                   grow: 1,
                   minW: 160,
+                  minH: messageFieldMinH,
+                  multiline: true,
                   label: "Commit message",
                   placeholder: suggestedMessage
                     ? `Type a commit message, or generate: ${suggestedMessage}`

@@ -210,9 +210,16 @@ function createStatusRenderers(ctx) {
     const commitMessage = String(commitInput?.Text?.() || "").trim()
     const suggestedMessage = suggestCommitMessage(statusState)
     const displayCommitMessage = commitMessage || suggestedMessage
-    const commitMessagePreview = displayCommitMessage.length > 80
-      ? `${displayCommitMessage.slice(0, 77)}…`
-      : displayCommitMessage
+    const previewSource = displayCommitMessage.replace(/\s+/g, " ").trim()
+    const commitMessagePreview = previewSource.length > 80
+      ? `${previewSource.slice(0, 77)}…`
+      : previewSource
+    const messageLineCount = commitMessage
+      ? commitMessage
+          .split("\n")
+          .reduce((total, line) => total + Math.max(1, Math.ceil(String(line || "").length / 64)), 0)
+      : 1
+    const messageFieldMinH = Math.min(260, Math.max(40, messageLineCount * 20 + 16))
     const canCommit = !busy && conflictsCount === 0 && stagedCount > 0 && Boolean(commitMessage)
     const canRollbackChanges = !busy && !statusState.initial && localChangesCount > 0
     const rollbackChangesHelp = statusState.initial
@@ -363,6 +370,8 @@ function createStatusRenderers(ctx) {
             w: "full",
             grow: 1,
             minW: 160,
+            minH: messageFieldMinH,
+            multiline: true,
             label: "Commit message",
             placeholder: suggestedMessage
               ? `Type a commit message, or generate: ${suggestedMessage}`
