@@ -43,7 +43,6 @@ const PAGES = [
     sections: [
       { id: "status", label: "Status" },
       { id: "git", label: "Log" },
-      { id: "code", label: "Code" },
     ],
   },
   {
@@ -52,6 +51,7 @@ const PAGES = [
     icon: "github",
     defaultSection: "issues",
     sections: [
+      { id: "code", label: "Code" },
       { id: "issues", label: "Issues" },
       { id: "prs", label: "PR" },
       { id: "actions", label: "Actions" },

@@ -271,7 +271,7 @@ module.exports = plugin.defineWindow((ctx) => {
   ctx.AddPanel({
     id: "main",
     title: "GitHub & Git",
-    description: "Repository code browser, local/remote git log, git status, branches, and your authored GitHub PRs, issues, Actions runs, and Releases",
+    description: "GitHub repository code browser, local/remote git log, git status, branches, and your authored GitHub PRs, issues, Actions runs, and Releases",
     icon: "github",
     onFocus: (props) => {
       syncDirectory(props?.directory)

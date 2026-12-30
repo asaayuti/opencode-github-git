@@ -6,7 +6,7 @@
 [![CI](https://github.com/asaayuti/opencode-github-git/actions/workflows/ci.yml/badge.svg)](https://github.com/asaayuti/opencode-github-git/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/asaayuti/opencode-github-git)](LICENSE)
 
-An **OpenCode Desktop** plugin for browsing local repository files, viewing local and remote Git logs, managing branches (switch, create, delete) and workspace status (inline diff previews, stage/unstage, discard, and direct commit/push/release actions), and browsing Issues, Pull Requests, GitHub Actions, and Releases in a single panel.
+An **OpenCode Desktop** plugin for browsing GitHub repository code, viewing local and remote Git logs, managing branches (switch, create, delete) and workspace status (inline diff previews, stage/unstage, discard, and direct commit/push/release actions), and browsing Issues, Pull Requests, GitHub Actions, and Releases in a single panel.
 
 ```bash
 opencode plugin add github:asaayuti/opencode-github-git
@@ -20,8 +20,8 @@ opencode plugin add github:asaayuti/opencode-github-git
 
 The **GitHub & Git** panel has a top switcher **`Git | GitHub`** with section tabs underneath:
 
-- **Git:** **`Status | Log | Code`**
-- **GitHub:** **`Issues | PR | Actions | Releases`**
+- **Git:** **`Status | Log`**
+- **GitHub:** **`Code | Issues | PR | Actions | Releases`**
 
 The default active page when the panel first opens is **Git**, with **Status** active; each page remembers its last active section when switching between Git and GitHub.
 
@@ -30,11 +30,11 @@ The default active page when the panel first opens is **Git**, with **Status** a
   - A **`New branch`** button next to the branch picker is always visible; it opens a name prompt and creates a new branch from HEAD, switching to it. It is disabled with a tooltip until branches load and a commit exists.
   - A **`Merge to master`** button next to the branch picker is always visible; when the active branch is not `master`, it merges the active branch into `master` after confirmation (`git switch master`, then `git merge --no-edit <branch>`). It requires a clean working tree, leaves conflicts for manual resolution, does not push, and is disabled with a tooltip when already on `master`, detached, or branches are unavailable.
   - A **`Delete branch`** button next to the branch picker is always visible; it deletes the active branch after confirmation by switching to `master` first (or detaching HEAD at `master` when `master` is checked out in another worktree) and running `git branch -d` (with a second confirmation before force deleting unmerged branches). It is disabled with a tooltip on `master`, detached HEAD, or unavailable branches.
-  - **Status**, **Log**, **Code** (including the currently open file), and the **Branches** section refresh to match the newly checked-out branch; switch errors appear below the header.
-- **Code**
-  - Browses the local repository working tree from the Git root (tracked files plus untracked non-ignored files, excluding deleted files and `.git`).
-  - Folders-first alphabetical listing with search filtering, **Show more** pagination, clickable breadcrumb + **Back** navigation, and current branch indicator.
-  - Click a file to open a read-only preview with line numbers (up to 400 lines, 400 characters per line, 256 KiB; binary files are detected and truncated previews show a notice).
+  - **Status**, **Log**, and the **Branches** section refresh to match the newly checked-out branch; switch errors appear below the header.
+- **Code** *(GitHub, read-only)*
+  - Browses the active workspace's GitHub repository on its default branch via GitHub CLI (`gh api repos/<owner>/<repo>/contents`), not the local working tree.
+  - Folders-first alphabetical listing with search filtering, **Show more** pagination, clickable breadcrumb + **Back** navigation, and GitHub default branch indicator.
+  - Click a file to open a read-only preview with line numbers (up to 400 lines, 400 characters per line, 256 KiB; binary files are detected and truncated previews show a notice) and an **Open on GitHub** button; the header GitHub icon opens the current folder/file location.
 - **Log** (Git Log + Branches)
   - Displays up to 200 recent commits for both **`Local`** and **`Remote`** scopes.
   - Summary bar showing repository name, active branch, remote ref, and sync status (`ahead`/`behind`).
@@ -79,13 +79,13 @@ The default active page when the panel first opens is **Git**, with **Status** a
   - Also refreshes **`Status`** silently on panel focus and every 3 seconds as a lightweight fallback while the **`Status`** tab is active and the window is visible (skipping UI updates when nothing changed).
   - Ignores noise files (`*.lock`, `objects/`, `COMMIT_EDITMSG`).
   - Queues refreshes and pauses fallback checks while the window is hidden (`App.VisibilityChanged`), flushing immediately when it becomes visible again.
-  - **`Code`** reloads when switching to the tab and via **`Refresh`**; **`PR`**, **`Issues`**, **`Actions`**, and **`Releases`** remain manually refreshed via the **`Refresh`** button.
+  - **`Code`** reloads from GitHub when switching to the tab and via **`Refresh`**; **`PR`**, **`Issues`**, **`Actions`**, and **`Releases`** remain manually refreshed via the **`Refresh`** button.
 
 ## Prerequisites
 
 - **OpenCode Desktop** with GUI plugin support (`contract = "1.21"`).
-- **`git`** available on `PATH` (for **Code**, **Git Log**, and **Status**).
-- **GitHub CLI (`gh`)** available on `PATH` and authenticated (`gh auth login`) for **PR**, **Issues**, **Actions**, and **Releases**, and for publishing a GitHub Release from the **Release** button.
+- **`git`** available on `PATH` (for **Git Log** and **Status**).
+- **GitHub CLI (`gh`)** available on `PATH` and authenticated (`gh auth login`) for **Code**, **PR**, **Issues**, **Actions**, and **Releases**, and for publishing a GitHub Release from the **Release** button.
 - **Node.js** (only required when rebuilding `init.js` from `src/`; zero external npm dependencies).
 
 ## File Structure

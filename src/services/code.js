@@ -1,88 +1,106 @@
 const {
   PAGE_SIZE,
-  SEARCH_LIMIT,
-  ACTIONS_LIMIT,
-  RELEASES_LIMIT,
-  GIT_LOG_LIMIT,
-  BRANCHES_LIMIT,
-  STASH_LIMIT,
   CODE_MAX_LINES,
   CODE_MAX_LINE_LENGTH,
   CODE_MAX_FILE_CHARS,
-  MAX_RELEASE_NOTES_CHARS,
-  GIT_LOG_FORMAT,
-  GIT_BRANCH_FORMAT,
-  GIT_STASH_FORMAT,
-  STASH_REF_RE,
-  GIT_ENV,
-  PROJECT_MANIFEST_FILES,
 } = require("../constants")
 const {
-  parseGithubRepoUrl,
   formatGithubRepoSlug,
-  isSemverVersion,
-  createEmptyGitState,
-  createEmptyStatusState,
-  createEmptyActionsState,
-  createEmptyReleasesState,
-  createEmptyBranchesState,
-  createEmptyStashState,
   createEmptyCodeState,
-  isValidBranchName,
-  findStatusEntryByKey,
-  getStatusSignature,
-  getDiffSignature,
-  getStashSignature,
 } = require("../utils")
 const {
   normalizeCodePath,
-  parseCodeEntries,
-  parseAheadBehind,
-  parseGitLog,
-  parseGitStatus,
-  parseDiffPreview,
-  parseProjectVersion,
-  parsePluginTomlMeta,
-  parseGitBranches,
-  parseGitStashList,
+  parseGithubCodeEntries,
 } = require("../parsers")
 
-function createCodeServices(ctx, services) {
-  const { Process, Workspace, Composer, Sessions, Server, Layout, Dialog, branchInput, stashInput, store, changed, resolveDirectory, runtime } = ctx
-  const runGit = (...args) => services.runGit(...args)
-  const syncRepoInfo = (...args) => services.syncRepoInfo(...args)
-  const resolveRemoteGithubUrl = (...args) => services.resolveRemoteGithubUrl(...args)
+const GH_ENV = { GH_HOST: "github.com", GH_PROMPT_DISABLED: "1" }
 
-  async function loadCodeData(dir, currentPath) {
-    const topResult = await runGit(dir, ["rev-parse", "--show-toplevel"])
-    if (!topResult.ok) {
-      const detail = String(topResult.stderr || topResult.error || "").trim()
-      if (/not a git repository/i.test(detail)) {
-        throw new Error("Current workspace is not a Git repository.")
-      }
-      throw new Error(detail || "Could not read Git repository.")
+function ghError(res, fallback) {
+  return String(res?.stderr || res?.error || fallback || "GitHub CLI failed.").trim().slice(0, 500)
+}
+
+function encodeCodePath(path) {
+  return String(path || "")
+    .split("/")
+    .filter(Boolean)
+    .map(encodeURIComponent)
+    .join("/")
+}
+
+function decodeBase64(raw) {
+  const cleaned = String(raw || "").replace(/\s+/g, "")
+  if (typeof Buffer !== "undefined") return Buffer.from(cleaned, "base64")
+  if (typeof atob === "function") {
+    const binary = atob(cleaned)
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+    return bytes
+  }
+  throw new Error("Base64 decoder is unavailable.")
+}
+
+function bufferToText(bytes) {
+  if (bytes && typeof bytes.toString === "function") return bytes.toString("utf8")
+  if (typeof TextDecoder !== "undefined") return new TextDecoder("utf-8").decode(bytes)
+  return ""
+}
+
+function bufferHasNull(bytes) {
+  if (!bytes) return false
+  for (let i = 0; i < bytes.length; i += 1) {
+    if (bytes[i] === 0) return true
+  }
+  return false
+}
+
+function createCodeServices(ctx, services) {
+  const { Process, store, changed, resolveDirectory, runtime } = ctx
+  const loadRepoInfo = (...args) => services.loadRepoInfo(...args)
+  const syncRepoInfo = (...args) => services.syncRepoInfo(...args)
+
+  function runGh(args, timeout = 30) {
+    return Process.RunAsync({
+      program: "gh",
+      args,
+      env: GH_ENV,
+      timeout,
+    })
+  }
+
+  async function resolveCodeRepo(dir) {
+    if (store.repoInfo?.directory === dir && store.repoInfo?.status === "ready") {
+      return store.repoInfo
     }
-    const repoRoot = topResult.stdout.trim() || dir
-    const path = normalizeCodePath(currentPath)
-    const pathArgs = path ? ["--", path] : []
-    const [filesRes, deletedRes, branchRes, githubRepoUrl] = await Promise.all([
-      runGit(repoRoot, ["--no-optional-locks", "ls-files", "-z", "--cached", "--others", "--exclude-standard", ...pathArgs], 30),
-      runGit(repoRoot, ["--no-optional-locks", "ls-files", "-z", "--deleted", ...pathArgs], 30),
-      runGit(repoRoot, ["--no-optional-locks", "branch", "--show-current"]),
-      resolveRemoteGithubUrl(repoRoot, ""),
-    ])
-    if (!filesRes.ok) {
-      throw new Error(String(filesRes.stderr || filesRes.error || "Failed to list repository files.").trim())
+    const info = await loadRepoInfo(dir)
+    runtime.repoReqId += 1
+    runtime.repoInFlight = false
+    store.repoInfo = info
+    return info
+  }
+
+  async function loadGithubBranch(slug) {
+    const res = await runGh(["repo", "view", slug, "--json", "defaultBranchRef"], 15)
+    if (!res.ok) throw new Error(ghError(res, "Could not read GitHub repository."))
+    const data = JSON.parse(String(res.stdout || "{}"))
+    return String(data?.defaultBranchRef?.name || "").trim()
+  }
+
+  async function loadGithubContents(slug, path, ref) {
+    const encodedPath = encodeCodePath(path)
+    const query = ref ? `?ref=${encodeURIComponent(ref)}` : ""
+    const endpoint = `repos/${slug}/contents${encodedPath ? `/${encodedPath}` : ""}${query}`
+    const res = await runGh(["api", endpoint], 30)
+    if (!res.ok) throw new Error(ghError(res, "Could not read GitHub repository contents."))
+    try {
+      return JSON.parse(String(res.stdout || "null"))
+    } catch {
+      throw new Error("Unexpected response from GitHub CLI.")
     }
-    return {
-      status: "ready",
-      directory: dir,
-      repoRoot,
-      currentPath: path,
-      entries: parseCodeEntries(filesRes.stdout, deletedRes.ok ? deletedRes.stdout : "", path),
-      branch: branchRes.ok ? branchRes.stdout.trim() : "",
-      githubRepoUrl,
-    }
+  }
+
+  function buildGithubFileUrl(slug, ref, path, kind = "blob") {
+    const encodedPath = encodeCodePath(path)
+    return `https://github.com/${slug}/${kind}/${encodeURIComponent(ref)}${encodedPath ? `/${encodedPath}` : ""}`
   }
 
   function refreshCode(targetDir, options) {
@@ -127,11 +145,45 @@ function createCodeServices(ctx, services) {
     }
     task.spawn(async () => {
       try {
-        const next = await loadCodeData(dir, nextPath)
+        const info = await resolveCodeRepo(dir)
+        if (reqId !== runtime.codeReqId) return
+        const githubRepoUrl = info.githubRepoUrl || null
+        const slug = githubRepoUrl ? formatGithubRepoSlug(githubRepoUrl) : ""
+        if (!slug) {
+          runtime.codeInFlight = false
+          store.codeState = {
+            ...createEmptyCodeState(dir),
+            status: "no-github-repo",
+            currentPath: nextPath,
+            githubRepoUrl: null,
+          }
+          store.codeFileState = { path: null, status: "idle" }
+          changed.Fire()
+          return
+        }
+        const branch = await loadGithubBranch(slug)
+        if (reqId !== runtime.codeReqId) return
+        let items = []
+        if (branch) {
+          const contents = await loadGithubContents(slug, nextPath, branch)
+          if (!Array.isArray(contents)) {
+            throw new Error(`Not a directory: ${nextPath || "/"}`)
+          }
+          items = contents
+        }
         if (reqId !== runtime.codeReqId) return
         runtime.codeInFlight = false
-        store.codeState = next
-        syncRepoInfo(dir, next.githubRepoUrl)
+        store.codeState = {
+          status: "ready",
+          directory: dir,
+          githubRepoUrl,
+          slug,
+          branch,
+          ref: branch,
+          currentPath: nextPath,
+          entries: parseGithubCodeEntries(items, nextPath),
+        }
+        syncRepoInfo(dir, githubRepoUrl)
       } catch (error) {
         if (reqId !== runtime.codeReqId) return
         runtime.codeInFlight = false
@@ -139,11 +191,12 @@ function createCodeServices(ctx, services) {
           store.codeState = {
             status: "error",
             directory: dir,
-            repoRoot: store.codeState.repoRoot || "",
             currentPath: nextPath,
             entries: [],
+            slug: store.codeState.slug || "",
+            ref: store.codeState.ref || "",
             branch: store.codeState.branch || "",
-            githubRepoUrl: store.codeState.githubRepoUrl || null,
+            githubRepoUrl: store.codeState.githubRepoUrl || (store.repoInfo?.directory === dir ? store.repoInfo.githubRepoUrl : null),
             message: String(error.message || error).slice(0, 500),
           }
         }
@@ -152,27 +205,11 @@ function createCodeServices(ctx, services) {
     })
   }
 
-  function codeRelativePath(targetPath) {
-    const activeDir = String(store.activeDir || "").replace(/\\/g, "/").replace(/\/+$/, "")
-    const repoRoot = String(store.codeState.repoRoot || "").replace(/\\/g, "/").replace(/\/+$/, "")
-    if (!activeDir || !repoRoot) return ""
-    if (activeDir === repoRoot) return targetPath
-    if (activeDir.startsWith(`${repoRoot}/`)) {
-      const depth = activeDir.slice(repoRoot.length + 1).split("/").filter(Boolean).length
-      return `${"../".repeat(depth)}${targetPath}`
-    }
-    if (repoRoot.startsWith(`${activeDir}/`)) {
-      return `${repoRoot.slice(activeDir.length + 1)}/${targetPath}`
-    }
-    return ""
-  }
-
   function loadCodeFile(rawPath, options) {
     const silent = Boolean(options?.silent)
     const path = normalizeCodePath(rawPath)
     if (!path) return
     const activeDir = store.activeDir
-    const repoRoot = store.codeState.repoRoot || activeDir
     if (!activeDir) return
     const reqId = ++runtime.codeFileReqId
     runtime.codeFileInFlight = true
@@ -183,37 +220,31 @@ function createCodeServices(ctx, services) {
     }
     task.spawn(async () => {
       try {
-        if (!Workspace?.ReadFileAsync) {
-          throw new Error("Workspace file reader is unavailable.")
-        }
-        const relativePath = codeRelativePath(path)
-        const absolutePath = `${String(repoRoot || "").replace(/\\/g, "/").replace(/\/+$/, "")}/${path}`
-        const candidates = []
-        if (relativePath) candidates.push(relativePath)
-        if (absolutePath) candidates.push(absolutePath)
-        if (!candidates.includes(path)) candidates.push(path)
-        let text = null
-        let lastError = null
-        for (const candidate of candidates) {
-          try {
-            const res = await Workspace.ReadFileAsync(candidate)
-            const value = typeof res === "string" ? res : res?.text
-            if (typeof value === "string") {
-              text = value
-              break
-            }
-          } catch (error) {
-            lastError = error
-          }
-        }
-        if (text === null) {
-          throw new Error(String(lastError?.message || lastError || "Could not read file.").trim())
-        }
+        const codeState = store.codeState
+        const slug = codeState?.slug || (codeState?.githubRepoUrl ? formatGithubRepoSlug(codeState.githubRepoUrl) : "")
+        const ref = codeState?.ref || codeState?.branch || ""
+        if (!slug) throw new Error("No GitHub repository is available for this workspace.")
+        const data = await loadGithubContents(slug, path, ref)
         if (reqId !== runtime.codeFileReqId || store.activeDir !== activeDir) return
-        const binary = text.includes("\0")
+        if (!data || Array.isArray(data) || data.type !== "file") {
+          throw new Error("Not a file.")
+        }
+        const size = Number(data.size) || 0
+        let bytes
+        if (typeof data.content === "string" && data.content.length > 0) {
+          bytes = decodeBase64(data.content)
+        } else if (size === 0) {
+          bytes = decodeBase64("")
+        } else if (data.encoding === "base64" || data.encoding === undefined) {
+          throw new Error("File content was not returned by GitHub.")
+        } else {
+          throw new Error("File is too large to preview from GitHub.")
+        }
+        const binary = bufferHasNull(bytes)
         let lines = []
         let truncated = false
         let lineCount = 0
+        const text = binary ? "" : bufferToText(bytes)
         if (!binary) {
           let body = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n")
           if (body.length > CODE_MAX_FILE_CHARS) {
@@ -240,7 +271,8 @@ function createCodeServices(ctx, services) {
           truncated,
           binary,
           lineCount,
-          size: text.length,
+          size,
+          htmlUrl: data.html_url || buildGithubFileUrl(slug, ref, path, "blob"),
         }
       } catch (error) {
         if (reqId !== runtime.codeFileReqId || store.activeDir !== activeDir) return
@@ -289,7 +321,7 @@ function createCodeServices(ctx, services) {
     openCodeDir(slash >= 0 ? current.slice(0, slash) : "")
   }
 
-  return { loadCodeData, refreshCode, codeRelativePath, loadCodeFile, openCodeDir, openCodeFile, goCodeBack }
+  return { refreshCode, loadCodeFile, openCodeDir, openCodeFile, goCodeBack }
 }
 
 module.exports = {

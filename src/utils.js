@@ -158,10 +158,11 @@ function createEmptyCodeState(directory) {
   return {
     status: "idle",
     directory: directory || "",
-    repoRoot: "",
     currentPath: "",
     entries: [],
     branch: "",
+    ref: "",
+    slug: "",
     githubRepoUrl: null,
   }
 }

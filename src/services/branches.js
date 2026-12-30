@@ -54,21 +54,11 @@ function createBranchServices(ctx, services) {
   const syncRepoInfo = (...args) => services.syncRepoInfo(...args)
   const refreshStatus = (...args) => services.refreshStatus(...args)
   const refreshGit = (...args) => services.refreshGit(...args)
-  const refreshCode = (...args) => services.refreshCode(...args)
-  const loadCodeFile = (...args) => services.loadCodeFile(...args)
-
-  function refreshCodeAfterBranchChange(dir) {
-    if (store.codeState.status === "idle" || store.codeState.status === "no-workspace") return
-    refreshCode(dir)
-    const openFile = store.codeFileState?.path || null
-    if (openFile) loadCodeFile(openFile)
-  }
 
   function refreshAfterSwitchChange(dir) {
     refreshBranches(dir, { silent: true })
     if (store.statusState.status !== "idle") refreshStatus(dir, { silent: true })
     if (store.gitState.status !== "idle") refreshGit(dir, { silent: true })
-    refreshCodeAfterBranchChange(dir)
   }
 
   async function loadBranchesData(dir) {
@@ -251,9 +241,6 @@ function createBranchServices(ctx, services) {
         if (store.gitState.status !== "idle") {
           refreshGit(actionDir, { silent: true })
         }
-        if (options?.refreshCode) {
-          refreshCodeAfterBranchChange(actionDir)
-        }
       } catch (error) {
         if (store.activeDir !== actionDir) return
         store.branchAction = {
@@ -279,19 +266,16 @@ function createBranchServices(ctx, services) {
         if (existingLocal.isCurrent) return
         runBranchAction(["switch", targetLocal], {
           onSuccess: () => `Switched to ${targetLocal}.`,
-          refreshCode: true,
         })
         return
       }
       runBranchAction(["switch", "--track", name], {
         onSuccess: () => `Checked out ${targetLocal} tracking ${name}.`,
-        refreshCode: true,
       })
       return
     }
     runBranchAction(["switch", name], {
       onSuccess: () => `Switched to ${name}.`,
-      refreshCode: true,
     })
   }
 
@@ -347,7 +331,6 @@ function createBranchServices(ctx, services) {
         if (store.gitState.status !== "idle") {
           refreshGit(actionDir, { silent: true })
         }
-        refreshCodeAfterBranchChange(actionDir)
       } catch (error) {
         if (store.activeDir !== actionDir) return
         store.branchAction = {

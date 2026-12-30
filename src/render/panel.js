@@ -152,7 +152,7 @@ function createPanelRenderer(ctx, renderers) {
       return [
         ui.text("Not a Git repository yet.", { px: 10, pt: 10, weight: "medium" }),
         ui.text(
-          "Initialize Git in this workspace to use Git status, log, branches, and code views.",
+          "Initialize Git in this workspace to use Git status, log, branches, and commit actions.",
           { px: 10, pb: 6, color: "text-weak", wrap: true },
         ),
         renderGitInitPrompt(view),
@@ -278,17 +278,30 @@ function createPanelRenderer(ctx, renderers) {
           `${entry.name} ${entry.path} ${entry.type}`.toLowerCase().includes(query),
         )
       : []
-    const codeGithubUrl = codeState.githubRepoUrl ||
+    const codeBaseGithubUrl = codeState.githubRepoUrl ||
       (store.repoInfo?.directory === store.activeDir ? store.repoInfo?.githubRepoUrl : null)
+    const codeRef = codeState.ref || codeState.branch || ""
+    let codeGithubUrl = codeBaseGithubUrl
+    if (codeFileState?.htmlUrl) {
+      codeGithubUrl = codeFileState.htmlUrl
+    } else if (codeReady && codeBaseGithubUrl && codeRef && codeState.currentPath) {
+      const codePath = String(codeState.currentPath).split("/").filter(Boolean).map(encodeURIComponent).join("/")
+      codeGithubUrl = `${codeBaseGithubUrl}/tree/${encodeURIComponent(codeRef)}/${codePath}`
+    }
 
     let content = [ui.text("Loading pull requests…", { px: 10, py: 10 })]
     if (isCodeTab) {
       if (codeState.status === "no-workspace") {
-        content = [ui.text("Open a workspace folder to browse repository files.", { px: 10, py: 10, color: "text-weak" })]
+        content = [ui.text("Open a workspace folder with a GitHub repository to browse its code.", { px: 10, py: 10, color: "text-weak" })]
+      } else if (codeState.status === "no-github-repo") {
+        content = [ui.text("Current workspace does not have a GitHub remote.", { px: 10, py: 10, color: "text-weak" })]
       } else if (codeState.status === "idle" || codeState.status === "loading") {
-        content = [ui.text("Loading repository files…", { px: 10, py: 10 })]
+        content = [ui.text("Loading GitHub repository files…", { px: 10, py: 10 })]
       } else if (codeState.status === "error") {
-        content = renderTabError(view, "Could not load repository files.", codeState)
+        content = [
+          ui.text("Could not load GitHub repository files.", { px: 10, pt: 10 }),
+          ...renderCopyableError(ui, view, System, codeState.message, { key: "code-error", px: 10, pb: 10, color: "text-weak" }),
+        ]
       } else if (codeReady) {
         content = codeFileState?.path
           ? renderCodeFile(view)
@@ -432,7 +445,7 @@ function createPanelRenderer(ctx, renderers) {
                 ? ISSUES_SEARCH_URL
                 : SEARCH_URL
     const headerGithubLabel = isCodeTab
-      ? "View repository on GitHub"
+      ? "View code on GitHub"
       : (isStatusTab && statusState.githubRepoUrl) || (isGitTab && (gitState.githubRepoUrl || branchesState.githubRepoUrl))
         ? "View repository on GitHub"
         : isActionsTab && actionsState.githubRepoUrl

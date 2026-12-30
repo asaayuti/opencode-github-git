@@ -111,6 +111,31 @@ function parseCodeEntries(fileOutput, deletedOutput, currentPath) {
   return [...dirs.values()].sort(sortByName).concat([...files.values()].sort(sortByName))
 }
 
+function parseGithubCodeEntries(items, currentPath) {
+  const current = normalizeCodePath(currentPath)
+  const dirs = new Map()
+  const files = new Map()
+  for (const item of Array.isArray(items) ? items : []) {
+    if (!item || !item.name) continue
+    const type = item.type === "dir" ? "dir" : "file"
+    const fallback = current ? `${current}/${item.name}` : item.name
+    const path = normalizeCodePath(item.path || fallback)
+    if (!path || path === current) continue
+    const entry = {
+      key: `code:${type}:${path}`,
+      type,
+      name: item.name,
+      path,
+      size: Number(item.size) || 0,
+      sha: item.sha || "",
+    }
+    const target = type === "dir" ? dirs : files
+    if (!target.has(path)) target.set(path, entry)
+  }
+  const sortByName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+  return [...dirs.values()].sort(sortByName).concat([...files.values()].sort(sortByName))
+}
+
 function parseGitLog(output) {
   const text = String(output || "")
   if (!text.trim()) return []
@@ -423,6 +448,7 @@ module.exports = {
   classifyChangedPath,
   normalizeCodePath,
   parseCodeEntries,
+  parseGithubCodeEntries,
   parseAheadBehind,
   parseGitLog,
   parseGitStatus,

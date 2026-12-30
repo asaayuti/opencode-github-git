@@ -536,17 +536,6 @@ function createGitActionServices(ctx, services) {
   function refreshAfterLocalRollback(dir) {
     if (store.activeDir !== dir) return
     refreshStatus(dir, { silent: true })
-    if (
-      typeof services.refreshCode === "function" &&
-      store.codeState?.status !== "idle" &&
-      store.codeState?.status !== "no-workspace"
-    ) {
-      services.refreshCode(dir, { silent: true })
-      const openFile = store.codeFileState?.path || null
-      if (openFile && typeof services.loadCodeFile === "function") {
-        services.loadCodeFile(openFile, { silent: true })
-      }
-    }
   }
 
   function rollbackLocalChanges() {

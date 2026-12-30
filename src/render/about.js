@@ -78,7 +78,7 @@ function createAboutRenderer(ctx) {
           }),
         ]),
         ui.text(
-          "Browse repository files, inspect local and remote Git logs, manage branches (switch, create, delete) and workspace status (inline diffs, stage/unstage, discard, and commit/push/release prompts), and browse authored Issues, PRs (including Draft PRs), GitHub Actions runs, and Releases in one OpenCode Desktop panel.",
+          "Browse GitHub repository code, inspect local and remote Git logs, manage branches (switch, create, delete) and workspace status (inline diffs, stage/unstage, discard, and commit/push/release prompts), and browse authored Issues, PRs (including Draft PRs), GitHub Actions runs, and Releases in one OpenCode Desktop panel.",
           { size: 13, color: "text-weak", wrap: true },
         ),
         ui.text("Plugin ID: opencode-github-git · License: MIT", {

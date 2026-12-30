@@ -53,7 +53,7 @@ const { classifyDiffLine } = require("../parsers")
 const { renderCopyableError } = require("./error")
 
 function createCodeRenderers(ctx) {
-  const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+  const { ui, System, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
 
   function clearCodeSearch() {
     try {
@@ -67,14 +67,14 @@ function createCodeRenderers(ctx) {
     const isReady = codeState.status === "ready"
     const currentPath = filePath || codeState.currentPath || ""
     const parts = currentPath.split("/").filter(Boolean)
-    const repoName = shortDirName(codeState.repoRoot || store.activeDir) || "root"
+    const repoName = codeState.slug || formatGithubRepoSlug(codeState.githubRepoUrl || "") || "Repository"
     const canGoBack = Boolean(filePath || codeState.currentPath)
     const crumbs = [
       ui.button({
         key: "code-crumb-root",
         text: repoName,
         label: `Open repository root ${repoName}`,
-        help: codeState.repoRoot || "Repository root",
+        help: codeState.githubRepoUrl || "GitHub repository root",
         size: "small",
         variant: currentPath ? "ghost" : "neutral",
         disabled: !isReady || !canGoBack,
@@ -138,7 +138,7 @@ function createCodeRenderers(ctx) {
               mono: true,
               color: "text-weak",
               noWrap: true,
-              help: "Current Git branch",
+              help: "Default branch on GitHub",
             }),
           ]
         : []),
@@ -226,6 +226,19 @@ function createCodeRenderers(ctx) {
             color: "text-weak",
             wrap: true,
           }),
+          ...(fileState.htmlUrl
+            ? [
+                ui.button({
+                  key: "code-file-open-github",
+                  text: "Open on GitHub",
+                  icon: "github",
+                  size: "small",
+                  variant: "ghost",
+                  help: fileState.htmlUrl,
+                  onPress: view.Handler(() => openUrl(fileState.htmlUrl)),
+                }),
+              ]
+            : []),
         ]),
         ...(fileState.binary
           ? [ui.text("Binary file — preview not available.", { size: 12, color: "text-weak", wrap: true })]

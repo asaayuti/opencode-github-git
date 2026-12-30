@@ -6,7 +6,7 @@
 [![CI](https://github.com/asaayuti/opencode-github-git/actions/workflows/ci.yml/badge.svg)](https://github.com/asaayuti/opencode-github-git/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/asaayuti/opencode-github-git)](LICENSE)
 
-Plugin **OpenCode Desktop** untuk menjelajahi file repositori lokal, melihat riwayat commit Git (lokal & remote), mengelola branch (switch, create, delete) dan status workspace (pratinjau diff inline, stage/unstage, discard, serta aksi commit/push/release langsung), serta menelusuri Issues, Pull Requests, GitHub Actions, dan Releases dalam satu panel.
+Plugin **OpenCode Desktop** untuk menjelajahi file repositori GitHub, melihat riwayat commit Git (lokal & remote), mengelola branch (switch, create, delete) dan status workspace (pratinjau diff inline, stage/unstage, discard, serta aksi commit/push/release langsung), serta menelusuri Issues, Pull Requests, GitHub Actions, dan Releases dalam satu panel.
 
 ```bash
 opencode plugin add github:asaayuti/opencode-github-git
@@ -20,8 +20,8 @@ opencode plugin add github:asaayuti/opencode-github-git
 
 Panel **GitHub & Git** memiliki switcher atas **`Git | GitHub`** dengan tab section di bawahnya:
 
-- **Git:** **`Status | Log | Code`**
-- **GitHub:** **`Issues | PR | Actions | Releases`**
+- **Git:** **`Status | Log`**
+- **GitHub:** **`Code | Issues | PR | Actions | Releases`**
 
 Halaman default saat panel pertama dibuka adalah **Git** dengan section aktif **Status**; setiap halaman mengingat section terakhirnya saat berpindah antara Git dan GitHub.
 
@@ -30,11 +30,11 @@ Halaman default saat panel pertama dibuka adalah **Git** dengan section aktif **
   - Tombol **`New branch`** di sebelah pemilih branch selalu tampil; tombol ini membuka prompt nama branch lalu membuat branch baru dari HEAD dan langsung berpindah ke sana. Nonaktif dengan tooltip sampai branch selesai dimuat dan repo memiliki commit.
   - Tombol **`Merge to master`** di sebelah pemilih branch selalu tampil; saat branch aktif bukan `master`, tombol ini menggabungkan branch aktif ke `master` setelah konfirmasi (`git switch master`, lalu `git merge --no-edit <branch>`). Membutuhkan working tree bersih, konflik dibiarkan untuk diselesaikan manual, tidak melakukan push, dan nonaktif dengan tooltip saat sudah di `master`, detached, atau branch belum tersedia.
   - Tombol **`Delete branch`** di sebelah pemilih branch selalu tampil; tombol ini menghapus branch aktif setelah konfirmasi dengan berpindah ke `master` (atau melepas HEAD ke `master` bila `master` sedang dicek-out di worktree lain) lalu menjalankan `git branch -d` (dengan konfirmasi kedua sebelum force delete branch yang belum ter-merge). Nonaktif dengan tooltip saat di `master`, detached HEAD, atau branch belum tersedia.
-  - **Status**, **Log**, **Code** (termasuk file yang sedang dibuka), dan section **Branches** ikut me-refresh ke branch yang baru; error saat switch tampil di bawah header.
-- **Code**
-  - Menjelajahi working tree repositori lokal dari root Git (file tracked ditambah file untracked yang tidak di-ignore, tanpa file terhapus dan `.git`).
-  - Daftar alfabetis dengan folder di atas, filter pencarian, paginasi **Show more**, breadcrumb yang bisa diklik + tombol **Back**, dan indikator branch aktif.
-  - Klik file untuk membuka pratinjau read-only dengan nomor baris (maksimal 400 baris, 400 karakter per baris, 256 KiB; file biner terdeteksi dan pratinjau yang terpotong menampilkan catatan).
+  - **Status**, **Log**, dan section **Branches** ikut me-refresh ke branch yang baru; error saat switch tampil di bawah header.
+- **Code** *(GitHub, read-only)*
+  - Menjelajahi isi repositori GitHub workspace aktif pada branch default lewat GitHub CLI (`gh api repos/<owner>/<repo>/contents`), bukan working tree lokal.
+  - Daftar alfabetis dengan folder di atas, filter pencarian, paginasi **Show more**, breadcrumb yang bisa diklik + tombol **Back**, dan indikator branch default GitHub.
+  - Klik file untuk membuka pratinjau read-only dengan nomor baris (maksimal 400 baris, 400 karakter per baris, 256 KiB; file biner terdeteksi dan pratinjau yang terpotong menampilkan catatan) serta tombol **Open on GitHub**; ikon GitHub di header membuka lokasi folder/file yang sedang aktif.
 - **Log** (Git Log + Branches)
   - Menampilkan hingga 200 commit terbaru untuk scope **`Local`** dan **`Remote`**.
   - Baris ringkasan menampilkan nama repo, branch aktif, ref remote, serta status sinkronisasi (`ahead`/`behind`).
@@ -79,13 +79,13 @@ Halaman default saat panel pertama dibuka adalah **Git** dengan section aktif **
   - Juga me-refresh **`Status`** secara *silent* saat panel difokuskan (`onFocus`) serta memakai fallback ringan setiap 3 detik **hanya** saat tab **`Status`** aktif dan jendela terlihat (tanpa me-render ulang UI bila tidak ada perubahan).
   - Mengabaikan file *noise* (`*.lock`, `objects/`, `COMMIT_EDITMSG`).
   - Mengantrekan refresh dan menjeda fallback saat jendela disembunyikan (`App.VisibilityChanged`), lalu langsung menjalankannya saat tampil kembali.
-  - **`Code`** dimuat ulang saat berpindah ke tab dan lewat **`Refresh`**; **`PR`**, **`Issues`**, **`Actions`**, dan **`Releases`** tetap di-refresh secara manual lewat tombol **`Refresh`**.
+  - **`Code`** dimuat ulang dari GitHub saat berpindah ke tab dan lewat **`Refresh`**; **`PR`**, **`Issues`**, **`Actions`**, dan **`Releases`** tetap di-refresh secara manual lewat tombol **`Refresh`**.
 
 ## Prasyarat
 
 - **OpenCode Desktop** dengan dukungan plugin GUI (`contract = "1.21"`).
-- **`git`** tersedia di `PATH` (untuk fitur **Code**, **Git Log**, dan **Status**).
-- **GitHub CLI (`gh`)** tersedia di `PATH` dan sudah login (`gh auth login`) untuk fitur **PR**, **Issues**, **Actions**, dan **Releases**, serta untuk menerbitkan GitHub Release dari tombol **Release**.
+- **`git`** tersedia di `PATH` (untuk fitur **Git Log** dan **Status**).
+- **GitHub CLI (`gh`)** tersedia di `PATH` dan sudah login (`gh auth login`) untuk fitur **Code**, **PR**, **Issues**, **Actions**, dan **Releases**, serta untuk menerbitkan GitHub Release dari tombol **Release**.
 - **Node.js** (hanya diperlukan bila membangun ulang `init.js` dari `src/`; tidak ada dependensi npm eksternal).
 
 ## Struktur File

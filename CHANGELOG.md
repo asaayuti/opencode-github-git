@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Rollback** button in **Status**: after destructive confirmation, runs `git reset --hard HEAD` and `git clean -fd` to discard all staged, unstaged, untracked, and conflicted local changes while keeping ignored files; disabled when there are no commits or no local changes.
 
 ### Changed
+- **Code** moved from the **Git** page to the **GitHub** page as its leftmost section and now browses the active repository's code on GitHub (default branch via `gh api`) instead of the local working tree, with GitHub-backed breadcrumbs/branch label, contextual **Open on GitHub** links, and no local branch-switch refresh coupling.
 - **Status** action buttons (**Discard all**, **Stage all**, **Unstage all**, **Commit**, **Undo last commit**, **Rollback**, **Push**, **Release**) now sit together in the commit action row below the message field and stay visible, disabled with a tooltip when unavailable; the **Conflicts** scope filter is always visible as well.
 - Panel header is split into two rows: the title, branch picker, and branch actions (New branch, Merge to master, Delete branch) on the first row; Open in, Refresh, and GitHub controls on the second row.
 - Header branch actions (**New branch**, **Merge to master**, **Delete branch**) stay visible and are disabled with a tooltip when unavailable instead of hiding.
