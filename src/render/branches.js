@@ -51,6 +51,7 @@ const {
   getStatusCodeMeta,
 } = require("../utils")
 const { classifyDiffLine } = require("../parsers")
+const { renderCopyableError } = require("./error")
 
 function createBranchRenderers(ctx) {
   const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
@@ -101,7 +102,7 @@ function createBranchRenderers(ctx) {
     }
     if (branchesState.status === "error") {
       entries.push(ui.text("Could not load Git branches.", { px: 10, pt: 10 }))
-      entries.push(ui.text(branchesState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }))
+      entries.push(...renderCopyableError(ui, view, System, branchesState.message, { key: "branches-error", px: 10, pb: 10, color: "text-weak" }))
       return entries
     }
     entries.push(ui.row({

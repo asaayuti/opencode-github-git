@@ -6235,6 +6235,54 @@
         createPrIssueRenderers,
       }
     },
+    "src/render/error.js": (module, exports, require, __require) => {
+      function renderCopyableError(ui, view, System, message, options = {}) {
+        const text = String(message || "").trim()
+        if (!text) return []
+        const key = options.key || "error"
+        const rowProps = {
+          w: "full",
+          gap: 6,
+          align: "center",
+          wrap: true,
+        }
+        if (options.px !== undefined) rowProps.px = options.px
+        if (options.pt !== undefined) rowProps.pt = options.pt
+        if (options.pb !== undefined) rowProps.pb = options.pb
+        if (options.py !== undefined) rowProps.py = options.py
+        return [
+          ui.row(rowProps, [
+            ui.text(text, {
+              key: `${key}-text`,
+              size: options.size || 11,
+              color: options.color || "#f85149",
+              wrap: true,
+              selectable: true,
+              grow: 1,
+              minW: 0,
+            }),
+            ui.button({
+              key: `${key}-copy`,
+              text: "Copy error",
+              icon: "copy",
+              label: "Copy error message",
+              size: "small",
+              variant: "ghost",
+              help: "Copy this error message to the clipboard",
+              onPress: view.Handler(() => {
+                try {
+                  System?.CopyText?.(text)
+                } catch {}
+              }),
+            }),
+          ]),
+        ]
+      }
+
+      module.exports = {
+        renderCopyableError,
+      }
+    },
     "src/render/git.js": (module, exports, require, __require) => {
       const {
         PLUGIN_VERSION,
@@ -6288,9 +6336,10 @@
         getStatusCodeMeta,
       } = __require("src/utils.js")
       const { classifyDiffLine } = __require("src/parsers.js")
+      const { renderCopyableError } = __require("src/render/error.js")
 
       function createGitRenderers(ctx) {
-        const { ui, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+        const { ui, System, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
 
         function renderCommitRows(view, commits) {
           if (commits.length === 0) {
@@ -6453,7 +6502,7 @@
                   ]
                 : []),
               ...(gitState.fetchError
-                ? [ui.text(`Fetch failed: ${gitState.fetchError}`, { size: 11, color: "#f85149", wrap: true })]
+                ? renderCopyableError(ui, view, System, `Fetch failed: ${gitState.fetchError}`, { key: "git-fetch-error" })
                 : []),
             ]),
           ]
@@ -6521,6 +6570,7 @@
       } = __require("src/utils.js")
       const { classifyDiffLine } = __require("src/parsers.js")
       const { suggestCommitMessage } = __require("src/commit-message.js")
+      const { renderCopyableError } = __require("src/render/error.js")
 
       function shortenDisplayPath(rawPath, maxLength = 58) {
         const value = String(rawPath || "")
@@ -6559,7 +6609,7 @@
           }
           if (diffState.status === "error") {
             return ui.frame(frameProps, [
-              ui.text(`Could not load diff: ${diffState.message}`, { size: 11, color: "#f85149", wrap: true }),
+              ...renderCopyableError(ui, view, System, `Could not load diff: ${diffState.message}`, { key: "status-diff-error" }),
             ])
           }
           if (diffState.note) {
@@ -6954,7 +7004,7 @@
                 }),
               ]),
               ...(store.gitAction?.error
-                ? [ui.text(store.gitAction.error, { key: "git-action-error", size: 11, color: "#f85149", wrap: true })]
+                ? renderCopyableError(ui, view, System, store.gitAction.error, { key: "git-action-error" })
                 : []),
               ...(store.gitAction?.message
                 ? [
@@ -7276,9 +7326,10 @@
         getStatusCodeMeta,
       } = __require("src/utils.js")
       const { classifyDiffLine } = __require("src/parsers.js")
+      const { renderCopyableError } = __require("src/render/error.js")
 
       function createReleaseRenderers(ctx) {
-        const { ui, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+        const { ui, System, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
 
         function renderReleaseNotesPreview(view, release) {
           const tagName = release.tagName
@@ -7302,7 +7353,7 @@
           }
           if (detail.status === "error") {
             return ui.frame(frameProps, [
-              ui.text(`Could not load release notes: ${detail.message}`, { size: 11, color: "#f85149", wrap: true }),
+              ...renderCopyableError(ui, view, System, `Could not load release notes: ${detail.message}`, { key: "release-notes-error" }),
             ])
           }
           const releaseUrl = detail.url || (store.releasesState.githubRepoUrl ? `${store.releasesState.githubRepoUrl}/releases/tag/${encodeURIComponent(tagName)}` : "")
@@ -7480,6 +7531,7 @@
         getStatusCodeMeta,
       } = __require("src/utils.js")
       const { classifyDiffLine } = __require("src/parsers.js")
+      const { renderCopyableError } = __require("src/render/error.js")
 
       function createBranchRenderers(ctx) {
         const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
@@ -7530,7 +7582,7 @@
           }
           if (branchesState.status === "error") {
             entries.push(ui.text("Could not load Git branches.", { px: 10, pt: 10 }))
-            entries.push(ui.text(branchesState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }))
+            entries.push(...renderCopyableError(ui, view, System, branchesState.message, { key: "branches-error", px: 10, pb: 10, color: "text-weak" }))
             return entries
           }
           entries.push(ui.row({
@@ -7912,6 +7964,7 @@
         getStatusCodeMeta,
       } = __require("src/utils.js")
       const { classifyDiffLine } = __require("src/parsers.js")
+      const { renderCopyableError } = __require("src/render/error.js")
 
       function createStashRenderers(ctx) {
         const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
@@ -7936,7 +7989,7 @@
           }
           if (diffState.status === "error") {
             return ui.frame(frameProps, [
-              ui.text(`Could not load diff: ${diffState.message}`, { size: 11, color: "#f85149", wrap: true }),
+              ...renderCopyableError(ui, view, System, `Could not load diff: ${diffState.message}`, { key: "stash-diff-error" }),
             ])
           }
           if (diffState.note) {
@@ -8020,7 +8073,7 @@
                 }),
               ]),
               ...(store.stashAction?.error
-                ? [ui.text(store.stashAction.error, { size: 11, color: "#f85149", wrap: true })]
+                ? renderCopyableError(ui, view, System, store.stashAction.error, { key: "stash-action-error" })
                 : store.stashAction?.message
                   ? [ui.text(store.stashAction.message, { size: 11, color: "#3fb950", wrap: true })]
                   : []),
@@ -8176,6 +8229,7 @@
         getStatusCodeMeta,
       } = __require("src/utils.js")
       const { classifyDiffLine } = __require("src/parsers.js")
+      const { renderCopyableError } = __require("src/render/error.js")
 
       function createCodeRenderers(ctx) {
         const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
@@ -8328,7 +8382,7 @@
           if (fileState.status === "error") {
             return [
               ui.text(`Could not open ${fileState.path}.`, { px: 10, pt: 10 }),
-              ui.text(fileState.message, { px: 10, pb: 10, color: "#f85149", wrap: true }),
+              ...renderCopyableError(ui, view, System, fileState.message, { key: "code-file-error", px: 10, pb: 10 }),
             ]
           }
           const metaParts = [fileState.path]
@@ -8436,9 +8490,10 @@
         getStatusCodeMeta,
       } = __require("src/utils.js")
       const { classifyDiffLine } = __require("src/parsers.js")
+      const { renderCopyableError } = __require("src/render/error.js")
 
       function createPanelRenderer(ctx, renderers) {
-        const { ui, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+        const { ui, System, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
         const { renderRows, renderIssueRows, renderCommitRows, renderCommitsHeader, renderGitMeta, renderBranchPicker, renderDiffPreview, renderStatusEntryRow, renderCommitBox, renderStatusRows, renderStatusMeta, renderActionRows, renderReleaseNotesPreview, renderReleaseRows, renderBranchesSection, renderBranchHeaderActions, renderStashDiffPreview, renderStashBar, renderStashRows, renderCodeNavBar, renderCodeRows, renderCodeFile } = renderers
 
         function activateSection(id) {
@@ -8519,9 +8574,7 @@
               help: "Initialize a Git repository in this workspace",
               onPress: view.Handler(services.initRepository),
             }),
-            ...(store.gitAction?.error
-              ? [ui.text(store.gitAction.error, { key: "git-init-error", size: 11, color: "#f85149", wrap: true })]
-              : []),
+            ...renderCopyableError(ui, view, System, store.gitAction?.error, { key: "git-init-error" }),
             ...(store.gitAction?.message
               ? [
                   ui.text(store.gitAction.message, {
@@ -8548,7 +8601,7 @@
           }
           return [
             ui.text(title, { px: 10, pt: 10 }),
-            ui.text(errorState?.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
+            ...renderCopyableError(ui, view, System, errorState?.message, { key: "tab-error", px: 10, pb: 10, color: "text-weak" }),
           ]
         }
 
@@ -8727,7 +8780,7 @@
             } else if (actionsState.status === "error") {
               content = [
                 ui.text("Could not load GitHub Actions.", { px: 10, pt: 10 }),
-                ui.text(actionsState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
+                ...renderCopyableError(ui, view, System, actionsState.message, { key: "actions-error", px: 10, pb: 10, color: "text-weak" }),
               ]
             } else if (actionsReady) {
               const rows = actionBuckets[store.actionsScope] || actionBuckets.all
@@ -8743,7 +8796,7 @@
             } else if (releasesState.status === "error") {
               content = [
                 ui.text("Could not load GitHub Releases.", { px: 10, pt: 10 }),
-                ui.text(releasesState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
+                ...renderCopyableError(ui, view, System, releasesState.message, { key: "releases-error", px: 10, pb: 10, color: "text-weak" }),
               ]
             } else if (releasesReady) {
               const rows = releaseBuckets[store.releasesScope] || releaseBuckets.all
@@ -8755,7 +8808,7 @@
             } else if (issueState.status === "error") {
               content = [
                 ui.text("Could not load your issues.", { px: 10, pt: 10 }),
-                ui.text(issueState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
+                ...renderCopyableError(ui, view, System, issueState.message, { key: "issues-error", px: 10, pb: 10, color: "text-weak" }),
               ]
             } else if (issueState.status === "ready") {
               const rows = store.issueScope === "open" ? openIssueRows : closedIssueRows
@@ -8766,7 +8819,7 @@
             if (state.status === "error") {
               content = [
                 ui.text("Could not load your pull requests.", { px: 10, pt: 10 }),
-                ui.text(state.message, { px: 10, pb: 10, color: "text-weak" }),
+                ...renderCopyableError(ui, view, System, state.message, { key: "prs-error", px: 10, pb: 10, color: "text-weak" }),
               ]
             }
             if (state.status === "ready") {
@@ -9093,7 +9146,7 @@
               }),
             ]),
             ...(store.branchAction?.error
-              ? [ui.text(store.branchAction.error, { key: "branch-action-error", size: 11, color: "#f85149", wrap: true })]
+              ? renderCopyableError(ui, view, System, store.branchAction.error, { key: "branch-action-error" })
               : store.branchAction?.message
                 ? [ui.text(store.branchAction.message, { key: "branch-action-message", size: 11, color: "#3fb950", wrap: true })]
                 : []),

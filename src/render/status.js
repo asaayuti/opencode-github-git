@@ -52,6 +52,7 @@ const {
 } = require("../utils")
 const { classifyDiffLine } = require("../parsers")
 const { suggestCommitMessage } = require("../commit-message")
+const { renderCopyableError } = require("./error")
 
 function shortenDisplayPath(rawPath, maxLength = 58) {
   const value = String(rawPath || "")
@@ -90,7 +91,7 @@ function createStatusRenderers(ctx) {
     }
     if (diffState.status === "error") {
       return ui.frame(frameProps, [
-        ui.text(`Could not load diff: ${diffState.message}`, { size: 11, color: "#f85149", wrap: true }),
+        ...renderCopyableError(ui, view, System, `Could not load diff: ${diffState.message}`, { key: "status-diff-error" }),
       ])
     }
     if (diffState.note) {
@@ -485,7 +486,7 @@ function createStatusRenderers(ctx) {
           }),
         ]),
         ...(store.gitAction?.error
-          ? [ui.text(store.gitAction.error, { key: "git-action-error", size: 11, color: "#f85149", wrap: true })]
+          ? renderCopyableError(ui, view, System, store.gitAction.error, { key: "git-action-error" })
           : []),
         ...(store.gitAction?.message
           ? [

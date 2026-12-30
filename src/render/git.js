@@ -50,9 +50,10 @@ const {
   getStatusCodeMeta,
 } = require("../utils")
 const { classifyDiffLine } = require("../parsers")
+const { renderCopyableError } = require("./error")
 
 function createGitRenderers(ctx) {
-  const { ui, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+  const { ui, System, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
 
   function renderCommitRows(view, commits) {
     if (commits.length === 0) {
@@ -215,7 +216,7 @@ function createGitRenderers(ctx) {
             ]
           : []),
         ...(gitState.fetchError
-          ? [ui.text(`Fetch failed: ${gitState.fetchError}`, { size: 11, color: "#f85149", wrap: true })]
+          ? renderCopyableError(ui, view, System, `Fetch failed: ${gitState.fetchError}`, { key: "git-fetch-error" })
           : []),
       ]),
     ]

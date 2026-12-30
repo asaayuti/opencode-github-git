@@ -49,9 +49,10 @@ const {
   getStatusCodeMeta,
 } = require("../utils")
 const { classifyDiffLine } = require("../parsers")
+const { renderCopyableError } = require("./error")
 
 function createPanelRenderer(ctx, renderers) {
-  const { ui, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+  const { ui, System, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
   const { renderRows, renderIssueRows, renderCommitRows, renderCommitsHeader, renderGitMeta, renderBranchPicker, renderDiffPreview, renderStatusEntryRow, renderCommitBox, renderStatusRows, renderStatusMeta, renderActionRows, renderReleaseNotesPreview, renderReleaseRows, renderBranchesSection, renderBranchHeaderActions, renderStashDiffPreview, renderStashBar, renderStashRows, renderCodeNavBar, renderCodeRows, renderCodeFile } = renderers
 
   function activateSection(id) {
@@ -132,9 +133,7 @@ function createPanelRenderer(ctx, renderers) {
         help: "Initialize a Git repository in this workspace",
         onPress: view.Handler(services.initRepository),
       }),
-      ...(store.gitAction?.error
-        ? [ui.text(store.gitAction.error, { key: "git-init-error", size: 11, color: "#f85149", wrap: true })]
-        : []),
+      ...renderCopyableError(ui, view, System, store.gitAction?.error, { key: "git-init-error" }),
       ...(store.gitAction?.message
         ? [
             ui.text(store.gitAction.message, {
@@ -161,7 +160,7 @@ function createPanelRenderer(ctx, renderers) {
     }
     return [
       ui.text(title, { px: 10, pt: 10 }),
-      ui.text(errorState?.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
+      ...renderCopyableError(ui, view, System, errorState?.message, { key: "tab-error", px: 10, pb: 10, color: "text-weak" }),
     ]
   }
 
@@ -340,7 +339,7 @@ function createPanelRenderer(ctx, renderers) {
       } else if (actionsState.status === "error") {
         content = [
           ui.text("Could not load GitHub Actions.", { px: 10, pt: 10 }),
-          ui.text(actionsState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
+          ...renderCopyableError(ui, view, System, actionsState.message, { key: "actions-error", px: 10, pb: 10, color: "text-weak" }),
         ]
       } else if (actionsReady) {
         const rows = actionBuckets[store.actionsScope] || actionBuckets.all
@@ -356,7 +355,7 @@ function createPanelRenderer(ctx, renderers) {
       } else if (releasesState.status === "error") {
         content = [
           ui.text("Could not load GitHub Releases.", { px: 10, pt: 10 }),
-          ui.text(releasesState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
+          ...renderCopyableError(ui, view, System, releasesState.message, { key: "releases-error", px: 10, pb: 10, color: "text-weak" }),
         ]
       } else if (releasesReady) {
         const rows = releaseBuckets[store.releasesScope] || releaseBuckets.all
@@ -368,7 +367,7 @@ function createPanelRenderer(ctx, renderers) {
       } else if (issueState.status === "error") {
         content = [
           ui.text("Could not load your issues.", { px: 10, pt: 10 }),
-          ui.text(issueState.message, { px: 10, pb: 10, color: "text-weak", wrap: true }),
+          ...renderCopyableError(ui, view, System, issueState.message, { key: "issues-error", px: 10, pb: 10, color: "text-weak" }),
         ]
       } else if (issueState.status === "ready") {
         const rows = store.issueScope === "open" ? openIssueRows : closedIssueRows
@@ -379,7 +378,7 @@ function createPanelRenderer(ctx, renderers) {
       if (state.status === "error") {
         content = [
           ui.text("Could not load your pull requests.", { px: 10, pt: 10 }),
-          ui.text(state.message, { px: 10, pb: 10, color: "text-weak" }),
+          ...renderCopyableError(ui, view, System, state.message, { key: "prs-error", px: 10, pb: 10, color: "text-weak" }),
         ]
       }
       if (state.status === "ready") {
@@ -706,7 +705,7 @@ function createPanelRenderer(ctx, renderers) {
         }),
       ]),
       ...(store.branchAction?.error
-        ? [ui.text(store.branchAction.error, { key: "branch-action-error", size: 11, color: "#f85149", wrap: true })]
+        ? renderCopyableError(ui, view, System, store.branchAction.error, { key: "branch-action-error" })
         : store.branchAction?.message
           ? [ui.text(store.branchAction.message, { key: "branch-action-message", size: 11, color: "#3fb950", wrap: true })]
           : []),

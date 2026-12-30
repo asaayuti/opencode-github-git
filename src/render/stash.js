@@ -50,6 +50,7 @@ const {
   getStatusCodeMeta,
 } = require("../utils")
 const { classifyDiffLine } = require("../parsers")
+const { renderCopyableError } = require("./error")
 
 function createStashRenderers(ctx) {
   const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
@@ -74,7 +75,7 @@ function createStashRenderers(ctx) {
     }
     if (diffState.status === "error") {
       return ui.frame(frameProps, [
-        ui.text(`Could not load diff: ${diffState.message}`, { size: 11, color: "#f85149", wrap: true }),
+        ...renderCopyableError(ui, view, System, `Could not load diff: ${diffState.message}`, { key: "stash-diff-error" }),
       ])
     }
     if (diffState.note) {
@@ -158,7 +159,7 @@ function createStashRenderers(ctx) {
           }),
         ]),
         ...(store.stashAction?.error
-          ? [ui.text(store.stashAction.error, { size: 11, color: "#f85149", wrap: true })]
+          ? renderCopyableError(ui, view, System, store.stashAction.error, { key: "stash-action-error" })
           : store.stashAction?.message
             ? [ui.text(store.stashAction.message, { size: 11, color: "#3fb950", wrap: true })]
             : []),

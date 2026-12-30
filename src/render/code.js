@@ -50,6 +50,7 @@ const {
   getStatusCodeMeta,
 } = require("../utils")
 const { classifyDiffLine } = require("../parsers")
+const { renderCopyableError } = require("./error")
 
 function createCodeRenderers(ctx) {
   const { ui, System, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
@@ -202,7 +203,7 @@ function createCodeRenderers(ctx) {
     if (fileState.status === "error") {
       return [
         ui.text(`Could not open ${fileState.path}.`, { px: 10, pt: 10 }),
-        ui.text(fileState.message, { px: 10, pb: 10, color: "#f85149", wrap: true }),
+        ...renderCopyableError(ui, view, System, fileState.message, { key: "code-file-error", px: 10, pb: 10 }),
       ]
     }
     const metaParts = [fileState.path]

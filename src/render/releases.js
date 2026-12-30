@@ -50,9 +50,10 @@ const {
   getStatusCodeMeta,
 } = require("../utils")
 const { classifyDiffLine } = require("../parsers")
+const { renderCopyableError } = require("./error")
 
 function createReleaseRenderers(ctx) {
-  const { ui, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
+  const { ui, System, openUrl, search, branchInput, stashInput, changed, store, services, resolveDirectory, resetVisible, onSectionChange } = ctx
 
   function renderReleaseNotesPreview(view, release) {
     const tagName = release.tagName
@@ -76,7 +77,7 @@ function createReleaseRenderers(ctx) {
     }
     if (detail.status === "error") {
       return ui.frame(frameProps, [
-        ui.text(`Could not load release notes: ${detail.message}`, { size: 11, color: "#f85149", wrap: true }),
+        ...renderCopyableError(ui, view, System, `Could not load release notes: ${detail.message}`, { key: "release-notes-error" }),
       ])
     }
     const releaseUrl = detail.url || (store.releasesState.githubRepoUrl ? `${store.releasesState.githubRepoUrl}/releases/tag/${encodeURIComponent(tagName)}` : "")
