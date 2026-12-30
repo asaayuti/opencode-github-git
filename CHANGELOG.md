@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.15.0] - 2026-12-30
 
 ### Added
 - **Generate message** now reads the staged diff and recent commit style, asks the server's default model via `/api/experimental/generate/text` for a context-aware Conventional Commit message (subject plus an optional body explaining what changed and why, kept as single-line paragraphs so the field wraps them cleanly), and falls back to an improved diff-aware local summary when the model is unavailable; it no longer emits generic `chore: update N files` messages. The commit message field is now multiline so the generated body can be reviewed and edited.
