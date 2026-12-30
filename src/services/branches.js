@@ -404,6 +404,26 @@ function createBranchServices(ctx, services) {
     })
   }
 
+  function setUpstream(branch, targetRef) {
+    if (!branch || branch.scope !== "local" || store.branchAction?.busy) return
+    if (store.branchesState.status !== "ready") return
+    const name = String(branch.name || "").trim()
+    const target = String(targetRef || "").trim()
+    if (!name || name.startsWith("-")) return
+    if (!target || target.startsWith("-") || !target.includes("/")) {
+      store.branchAction = {
+        busy: false,
+        error: `Invalid upstream ref "${target}". Use the form <remote>/<branch>, e.g. origin/main.`,
+        message: null,
+      }
+      changed.Fire()
+      return
+    }
+    runBranchAction(["branch", `--set-upstream-to=${target}`, name], {
+      onSuccess: () => `Set upstream of ${name} to ${target}.`,
+    })
+  }
+
   function deleteBranch(branch) {
     if (!branch || branch.scope !== "local" || branch.isCurrent || store.branchAction?.busy) return
     if (store.branchesState.status !== "ready") return
@@ -717,7 +737,7 @@ function createBranchServices(ctx, services) {
     })
   }
 
-  return { loadBranchesData, refreshBranches, fetchBranchesRemote, runBranchAction, checkoutBranch, createBranch, promptCreateBranch, deleteBranch, deleteActiveBranch, mergeToMaster }
+  return { loadBranchesData, refreshBranches, fetchBranchesRemote, runBranchAction, checkoutBranch, createBranch, promptCreateBranch, setUpstream, deleteBranch, deleteActiveBranch, mergeToMaster }
 }
 
 module.exports = {

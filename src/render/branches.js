@@ -260,6 +260,24 @@ function createBranchRenderers(ctx) {
                 }),
               ]
             : []),
+          ...(!isRemote
+            ? [
+                ui.button({
+                  key: `branch-upstream-${branch.name}`,
+                  text: "Set upstream",
+                  size: "small",
+                  variant: "ghost",
+                  disabled: busy,
+                  help: branch.upstream
+                    ? `Change upstream of "${branch.name}" (currently ${branch.upstream})`
+                    : `Set upstream remote-tracking branch for "${branch.name}"`,
+                  onPress: view.Handler(() => {
+                    store.upstreamPickerBranch = store.upstreamPickerBranch === branch.name ? null : branch.name
+                    changed.Fire()
+                  }),
+                }),
+              ]
+            : []),
           ...(!isRemote && !branch.isCurrent
             ? [
                 ui.iconButton({
@@ -285,6 +303,11 @@ function createBranchRenderers(ctx) {
               }),
             ]
           : []),
+        ...(!isRemote && store.upstreamPickerBranch === branch.name
+          ? [
+              renderUpstreamPicker(view, branch, busy),
+            ]
+          : []),
       ])
     })
     if (visibleBranches < branches.length) {
@@ -298,6 +321,26 @@ function createBranchRenderers(ctx) {
       }))
     }
     return entries
+  }
+
+  function renderUpstreamPicker(view, branch, busy) {
+    const remoteBranches = (store.branchesState.remote || [])
+      .map((item) => item.name)
+      .filter(Boolean)
+    const options = remoteBranches.map((name) => ({ value: name, label: name }))
+    return ui.select({
+      key: `branch-upstream-picker-${branch.name}`,
+      label: `Set upstream for ${branch.name}`,
+      help: "Choose a remote-tracking branch, e.g. fork/main",
+      value: branch.upstream || "",
+      placeholder: options.length > 0 ? "Select remote-tracking branch" : "No remote-tracking branches (fetch first)",
+      options,
+      disabled: busy || options.length === 0,
+      onChange: view.Handler(({ value }) => {
+        store.upstreamPickerBranch = null
+        services.setUpstream(branch, value)
+      }),
+    })
   }
 
   function branchesUnavailableHelp(state) {

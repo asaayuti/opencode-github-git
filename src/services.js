@@ -87,6 +87,7 @@ function createDataServices(deps) {
     checkoutBranch: services.checkoutBranch,
     createBranch: services.createBranch,
     promptCreateBranch: services.promptCreateBranch,
+    setUpstream: services.setUpstream,
     deleteBranch: services.deleteBranch,
     deleteActiveBranch: services.deleteActiveBranch,
     mergeToMaster: services.mergeToMaster,
