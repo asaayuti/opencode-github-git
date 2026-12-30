@@ -12,10 +12,6 @@ Plugin **OpenCode Desktop** untuk menjelajahi file repositori GitHub, melihat ri
 opencode plugin add github:asaayuti/opencode-github-git
 ```
 
-<p align="center">
-  <img src="assets/demo.gif" alt="Demo panel GitHub & Git di OpenCode Desktop (Git Log, Status, Issues, PR, Actions, Releases)" width="420" />
-</p>
-
 ## Fitur
 
 Panel **GitHub & Git** memiliki switcher atas **`Git | GitHub`** dengan tab section di bawahnya:

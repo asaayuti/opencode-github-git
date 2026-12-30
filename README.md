@@ -12,10 +12,6 @@ An **OpenCode Desktop** plugin for browsing GitHub repository code, viewing loca
 opencode plugin add github:asaayuti/opencode-github-git
 ```
 
-<p align="center">
-  <img src="assets/demo.gif" alt="GitHub & Git OpenCode Desktop panel demo (Git Log, Status, Issues, PR, Actions, Releases)" width="420" />
-</p>
-
 ## Features
 
 The **GitHub & Git** panel has a top switcher **`Git | GitHub`** with section tabs underneath:
